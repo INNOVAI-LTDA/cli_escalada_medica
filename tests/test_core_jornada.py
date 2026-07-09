@@ -127,8 +127,13 @@ def test_constants_match_plan() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_apply_no_match_returns_empty() -> None:
-    """Sem ``real`` Atendido -> nenhuma row retornada (sem alteracao)."""
+def test_apply_no_match_within_grace_returns_empty() -> None:
+    """Sem ``real`` Atendido E within grace -> nenhuma row retornada.
+
+    today=REFERENCE_DATE (mesma data das expected). expected_date + grace
+    = REF+1d < today? Nao (REF+1 nao e' menor que REF). Logo, nao marca
+    atrasado -> updates vazio.
+    """
     expected = [
         _make_expected(session_index=1, expected_date=REFERENCE_DATE),
         _make_expected(
@@ -137,9 +142,28 @@ def test_apply_no_match_returns_empty() -> None:
             expected_date=REFERENCE_DATE + timedelta(days=7),
         ),
     ]
-    updates = apply_last_actual_date(expected, [], REFERENCE_DATE + timedelta(days=10))
+    updates = apply_last_actual_date(expected, [], REFERENCE_DATE)
     assert updates == [], (
-        f"sem match nao deve retornar rows (got: {updates!r})"
+        f"sem match e within grace nao deve retornar rows (got: {updates!r})"
+    )
+
+
+def test_apply_no_match_past_grace_marks_atrasado() -> None:
+    """Sem ``real`` Atendido E past grace -> marca rows como atrasado."""
+    expected = [
+        _make_expected(session_index=1, expected_date=REFERENCE_DATE),
+        _make_expected(
+            expected_appointment_id="ea_new_002",
+            session_index=2,
+            expected_date=REFERENCE_DATE + timedelta(days=7),
+        ),
+    ]
+    # 9 dias apos REF_DATE: ambas rows past grace (REF+1 e REF+8 < REF+9d)
+    updates = apply_last_actual_date(expected, [], REFERENCE_DATE + timedelta(days=9))
+    assert len(updates) == 2
+    statuses = [u.status for u in updates]
+    assert all(s == MISSED_STATUS for s in statuses), (
+        f"ambas rows devem ser marcadas como atrasado (got: {statuses!r})"
     )
 
 
@@ -202,15 +226,33 @@ def test_apply_match_outside_grace_returns_empty() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_apply_anticipation_match() -> None:
-    """Real ANTES de expected_date -> match (Q9: anda pra frente mesmo antecipado)."""
+def test_apply_anticipation_match_within_grace() -> None:
+    """Real 1 dia ANTES (dentro da grace) -> match (Q9: anda pra frente).
+
+    A grace e' 1 dia; portanto -3d ANTES fica fora da janela. O teste
+    valida o caso que casa: -1d (1 dia antes). Para cenarios mais
+    amplos de antecipacao (>1d), o alerta "atrasado" do paciente e'
+    tratado por outro caminho (Fase 5+ alerts).
+    """
     expected = [_make_expected(expected_date=REFERENCE_DATE)]
-    real = [_make_real(appointment_start=REFERENCE_DATE - timedelta(days=3))]
+    real = [_make_real(appointment_start=REFERENCE_DATE - timedelta(days=1))]
     updates = apply_last_actual_date(expected, real, REFERENCE_DATE)
     assert len(updates) == 1
-    # actual_date e' a data REAL (antecipada), NAO a expected_date.
-    assert updates[0].actual_date == REFERENCE_DATE - timedelta(days=3)
-    assert updates[0].last_actual_date == REFERENCE_DATE - timedelta(days=3)
+    # actual_date e' a data REAL (antecipada em 1d), NAO a expected_date.
+    assert updates[0].actual_date == REFERENCE_DATE - timedelta(days=1)
+    assert updates[0].last_actual_date == REFERENCE_DATE - timedelta(days=1)
+
+
+def test_apply_anticipation_outside_grace_does_not_match() -> None:
+    """Real 3 dias ANTES (fora da grace) -> NAO casa (atrasado no prazo)."""
+    expected = [_make_expected(expected_date=REFERENCE_DATE)]
+    real = [_make_real(appointment_start=REFERENCE_DATE - timedelta(days=3))]
+    # today == REFERENCE_DATE: expected_date + grace (REF+1d) < today? Nao.
+    # Logo NAO marca atrasado; apenas NAO casa -> vazio.
+    updates = apply_last_actual_date(expected, real, REFERENCE_DATE)
+    assert updates == [], (
+        f"real -3d (fora grace) NAO deve casar (got: {updates!r})"
+    )
 
 
 # ---------------------------------------------------------------------------

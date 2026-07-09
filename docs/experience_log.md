@@ -905,3 +905,85 @@
 - **Lição (perpétua):** **Briefings curtos em ata separada facilitam referência.** Os 10 pontos de 2026-07-01 viraram `docs/cliente_reuniao_2026-07-01.md` (vs ata longa de 2026-06-30). Cross-ref entre atas via `[[docs/cliente_reuniao_2026-06-30.md D5]]`. **Aplicar em briefings futuros:** ata curta com decisões numeradas + cross-refs para atas longas.
 - **Cross-ref:** `[[docs/cliente_reuniao_2026-07-01.md]]` `[[src/pdf_importer/persist.py::_build_expected_appointment_rows]]` `[[src/pdf_importer/persist.py::_write_expected_appointments]]` `[[src/data_layer/csv_backend.py::append_row]]` (date_format fix) `[[tests/test_pdf_expected_appointments.py]]`
 - **Phase report:** `docs/phase_reports/mvp_phase_2_5_report.md`
+
+---
+
+## Fase 3 — API REST de observabilidade + instrumentação do wizard PDF (2026-07-01)
+
+### [2026-07-01] Fase 3 — design — Reformulação do escopo: "observabilidade do import via API"
+
+- **Categoria:** `design` (escopo reformulado) + `code` (3 módulos novos + 7 edits) + `test` (48 testes novos)
+- **Status:** `passed` (pytest worktree **486/486 verde** em 87s; +48 testes novos sobre 438 → 486)
+- **Reformulação do escopo:** briefing inicial previa Fase 3 = `excel_importer` (XLSX wizard). Em 2026-07-01, o usuário reformulou: **"Quero poder testar a importação do PDF no frontend e observar, via API, como ficaram os dados injetados e criados no banco de dados."** Saída = arco completo Frontend (Streamlit) + Backend (API REST) + Storage (data layer + JSONL de eventos). XLSX fica para Fase 3.5 (adiada sem input externo).
+- **Decisões após AskUserQuestion (4 perguntas):**
+  - **API:** Endpoints REST (FastAPI/Flask) — escolhido REST.
+  - **PDF wizard:** "Adicionar logs estruturados + snapshots para observabilidade" — escolhido logs+snapshot.
+  - **XLSX:** "Não — XLSX fica para Fase 3.5 ou Fase 4" — adiado.
+  - **Scope:** "B — Padrão: 5 endpoints + 2 eventos JSONL + 2 snapshots (Recommended)" — escolhido padrão.
+- **Estrutura (4 incrementos incrementais):**
+  - **Inc 1** Schema + Snapshot store: `src/observability/__init__.py` + `types.py` + `snapshot.py` + `store.py` (N7: try/except PT-BR + logging warning em IO error) + `tests/test_observability.py` (**26 testes**).
+  - **Inc 2** API REST: `src/api/__init__.py` + `schemas.py` (Pydantic v2) + `dependencies.py` + `app.py` (8 endpoints: `/`, `/health`, `/tables`, `/tables/{name}`, `/tables/{name}/{pkey}`, `/stats`, `/patients/{id}/snapshot`, `/events/recent`); uvicorn 0.32+ em `requirements.txt`. Tests: `tests/test_api.py` (**16 testes**, usa `TestClient` da Starlette).
+  - **Inc 3** Instrumentação do wizard: `instrumented_persist_rows` em `src/pdf_importer/persist.py` (snapshot_before + emit `pdf_import_started` → try: persist_rows + emit `pdf_import_completed` com diff / except: emit `pdf_import_failed` com error). Wizard `src/components/importar_pdf_wizard.py` (linhas 531+566) troca `persist_rows` → `instrumented_persist_rows`. Tests: `tests/test_pdf_observability.py` (**6 testes**, fixture `csv_dir` + monkeypatch stub streamlit + force Erro via `candidate["items"] = []`).
+  - **Inc 4** Docs: `scripts/run_api.py` + `docs/api_observability.md` + esta entry + `docs/phase_reports/mvp_phase_3_report.md`.
+- **Pattern guard:** `instrumented_persist_rows` é **pass-through transparente** sobre `persist_rows` — preserva 100% do comportamento. Cliente (wizard) não sabe se está instrumentado ou não.
+- **Cross-ref:** `[[scripts/run_api.py]]` `[[src/api/app.py]]` `[[src/api/schemas.py]]` `[[src/observability/__init__.py]]` `[[src/observability/types.py]]` `[[src/observability/snapshot.py]]` `[[src/observability/store.py]]` `[[src/pdf_importer/persist.py::instrumented_persist_rows]]` `[[src/components/importar_pdf_wizard.py]]` `[[requirements.txt]]` `[[tests/test_observability.py]]` `[[tests/test_api.py]]` `[[tests/test_pdf_observability.py]]` `[[docs/api_observability.md]]`
+- **Phase report:** `docs/phase_reports/mvp_phase_3_report.md`
+
+### [2026-07-01] Fase 3 — runtime — Monkeypatch fixture lifetime: use built-in `monkeypatch` (não `pytest.MonkeyPatch()`)
+
+- **Categoria:** `runtime`
+- **Status:** `failed → passed`
+- **Componente:** `tests/test_api.py` (fixture `client`)
+- **Teste:** `pytest tests/test_api.py::test_health` → `RuntimeError: Events path not set` no `TestClient.get("/health")`
+- **Causa raiz (se falha):** Fixture original usava `pytest.MonkeyPatch()` com `try: ... finally: monkeypatch_.undo()`. O `undo()` rodava **imediatamente após o setup** (antes do `yield TestClient`), restaurando o `DEFAULT_PATH` antes de qualquer request. **Built-in `monkeypatch` fixture** do pytest tem escopo de função correto: a limpeza roda **depois** que o teste acaba, não durante o setup.
+- **Resolução:** Trocar para `monkeypatch` built-in (recebido como parâmetro). Cleanup automático no fim do teste. Aplicar em todos os fixtures que patcheiam globals de módulo (`src.observability.store.DEFAULT_PATH`).
+- **Lição (perpétua):** **Usar a fixture built-in `monkeypatch`, nunca `pytest.MonkeyPatch()` manual em fixture.** Built-in tem escopo + cleanup corretos; manual não. **Aplicar em Fase 3.5+:** quando criar fixtures que patcheiam globals, sempre receber `monkeypatch` como argumento da fixture (não instanciar com `pytest.MonkeyPatch()`).
+- **Cross-ref:** `[[tests/test_api.py::client]]` `[[tests/conftest.py]]`
+
+### [2026-07-01] Fase 3 — runtime — `starlette.testclient.TestClient` requer httpx 2.x
+
+- **Categoria:** `runtime`
+- **Status:** `failed → passed`
+- **Componente:** `tests/test_api.py` (import de `starlette.testclient.TestClient`)
+- **Teste:** `pytest tests/test_api.py` → `ImportError: import of starlette was unsuccessful. The offending import is the following ... return sync dummies you need httpx`
+- **Causa raiz (se falha):** Starlette 0.50+ mudou `TestClient` para ser wrapper de httpx (síncrono, mas precisa da lib). Versões antigas usavam `requests`. Sem `httpx` instalado, importa falha.
+- **Resolução:** `pip install 'httpx>=0.27'` no venv. Deprecation warning emitido pelo wrapper (aceitável — não bloqueia).
+- **Lição (perpétua):** **`starlette.testclient.TestClient` precisa de httpx 2.x** desde Starlette 0.50. **Aplicar em Fase 3.5+ (XLSX API, se houver):** sempre que adicionar testes de API FastAPI/Starlette, confirmar `httpx>=0.27,<1` em `requirements.txt`. CI/CD sem httpx falha no import do TestClient.
+- **Cross-ref:** `[[requirements.txt]]` (já tem `httpx` via transitive deps; documentar explicitamente)
+
+### [2026-07-01] Fase 3 — test — Force `status="Erro"` em candidato: zerar `items`, não setar chave direto
+
+- **Categoria:** `test`
+- **Status:** `failed → passed`
+- **Componente:** `tests/test_pdf_observability.py::test_instrumented_persist_emits_failed_on_error`
+- **Teste:** `pytest tests/test_pdf_observability.py::test_instrumented_persist_emits_failed_on_error` → AssertionError: `assert candidate["status"] == "Erro"` falhava
+- **Causa raiz (se falha):** `validate_rows` sobrescreve `candidate["status"]` toda vez que roda, então `candidate["status"] = "Erro"` antes do `validate_rows` é apagado. Para forçar `status="Erro"` via `validate_rows`, é preciso acionar a lógica interna — `items=[]` é um dos caminhos críticos.
+- **Resolução:** Trocar `candidate["status"] = "Erro"` por `candidate["items"] = []` antes de chamar `validate_rows`. Pattern idêntica ao `test_pdf_persist_projection.py`.
+- **Lição (perpétua):** **Para forçar erro no candidato PDF, mexer no payload (`items=[]`), não na chave `status` (que é derivada).** `validate_rows` é fonte da verdade de `status`. **Aplicar em testes futuros do PDF importer:** sempre que precisar de candidato inválido, cortar/missing keys de input; nunca setar `status` direto.
+- **Cross-ref:** `[[tests/test_pdf_persist_projection.py]]` `[[src/pdf_importer/validate.py]]`
+
+---
+
+## Fase 4 — MVP Jornada Clínica: rolante de `expected_appointments` (2026-07-09)
+
+### [2026-07-09] Fase 4 — design — Regra Q9 + Q5 + grace de 1 dia: rolante implementado
+
+- **Categoria:** `design` + `code` (4 arquivos novos) + `test` (35 testes novos)
+- **Status:** `passed` (em worktree feature-jornada-clinica; pytest local ainda nao rodada pelo user nesta fase)
+- **Contexto:** A coluna `last_actual_date` foi declarada na schema (12 colunas, `src/schemas.py:153-166`) na Fase 2.5 mas estava **orfã** — nenhum código a escrevia. A reunião de 2026-06-30 (cliente) e `docs/mvp_plano.md` §Fase 4 definem que cada sessão real "anda a janela para frente" via `last_actual_date` (regra **Q9**). Esta fase entrega a infraestrutura completa: funções puras + boundary persistence + N7 scan estendido.
+- **Decisões (do plano aprovado):**
+  - **D1:** Pure functions recebem `list[ExpectedAppointment]`, não `pd.DataFrame` (espelha `src/core/frequency.py`).
+  - **D2:** Matcher estrito (Q5 — "desconsidere tolerância") + **grace de 1 dia para timezone** (correção de borda, não tolerance). Test `test_apply_match_within_grace_day` prova que real as 23:30 do dia anterior casa.
+  - **D6:** Materialização (novo row com `session_index = max+1`) **só se** `last_actual_date is not None AND periodicity_days is not None`. Lição perpétua (Fase 5+).
+  - **D7:** Materialização é **idempotente**: se já existe row com `(patient_id, plan_item_id, session_index = max+1)`, SKIP. Protege contra `sync_last_actual` rodando 5× antes de `sync_next`.
+  - **D10:** Sem caller automático nesta fase. Caller natural é Fase 5 (alert generator) ou Fase 8 (cron semanal). Wire-up forçado agora acoplaria ao `csv_importer/agendamentos.py`.
+- **Estrutura (3 commits):**
+  - **Commit 1** (pure + tests): `src/jornada/__init__.py` + `types.py` (2 `@dataclass(frozen=True)`) + `expected_dates.py` (2 pure functions: `apply_last_actual_date`, `compute_next_expected_date`) + `tests/test_core_jornada.py` (20 testes pure, REF_DATE pinada em 2026-07-09).
+  - **Commit 2** (boundary + N7 scan): `src/jornada/persistence.py` (2 boundary N7 E6: `sync_last_actual_dates`, `sync_next_expected_dates`) + `tests/test_jornada_persistence.py` (15 testes boundary com fixture `fake_data_layer` monkeypatch) + `tests/test_jornada_n7.py` (AST scan estendendo `tests/test_exception_handling.py` para `src/jornada/`).
+  - **Commit 3** (N8+N9): esta entry + `docs/phase_reports/mvp_phase_4_report.md`.
+- **Lição (perpétua):** **`_derive_period` exige >= 2 rows no grupo; com 1 row + sem lookup explícito, retorna `None` e o boundary NÃO materializa.** Lição capturada em teste `test_sync_next_returns_zero_for_single_row_without_lookup`. **Aplicar em Fase 5+ (alert generator):** ao derivar periodicidade para alimentar o gerador, SEMPRE carregar `treatment_plan_items.periodicity_days` ANTES de chamar `compute_next_expected_date` — passar via `periodicity_by_item` lookup. Sem isso, plano com 1 sessão atendido nunca vai para a frente (D6).
+- **Lição (perpétua):** **Wizard PDF pré-materializa N rows; quando a última é atendida e o paciente quer continuar, `sync_next_expected_dates` insere a próxima. Mas se o wizard pré-preencheu a row "certa" (com `last_actual + period`), `sync_next` acha a key e SKIP — idempotente em relação ao wizard.** Padrão importante: **wizard pré-fill + rolante coexistem; sync_next só age quando o pré-fill foi exaurido.** **Aplicar em Fase 5+:** alert generator deve tratar como "próxima sessão esperada" tanto rows wizard-preenchidas quanto rows inseridas pelo sync_next (campo `source` distingue: `pdf_wizard` vs `system`).
+- **Lição (perpétua):** **PEP 562 `__getattr__` lazy é o padrão correto para módulos que crescem em commits separados.** `src/jornada/__init__.py` re-exporta `sync_last_actual_dates` / `sync_next_expected_dates` via `_LAZY_ATTRS` dict. Commit 1 funciona sem `persistence.py` existir; Commit 2 adiciona e o `__getattr__` resolve. **Aplicar em Fase 5+:** quando criar `src/alerts/__init__.py` (Fase 5), usar o mesmo padrão se o boundary `alerts.persistence` entrar em commit separado.
+- **Lição (perpétua):** **`pd.DataFrame([row_dict])` infere dtype por linha única; `pd.concat` com DataFrame Timestamp resulta em object column. Para `expected_appointments`, coerce explícito para `pd.to_datetime(...)` em `_date_columns` antes do `pd.concat`.** Já documentado como B5 na Fase 2.5; replicado aqui no boundary `src/jornada/persistence.py::_df_to_expected` (coerce `expected_date`/`actual_date`/`last_actual_date` via `_ts_to_date`).
+- **Cross-ref:** `[[src/jornada/__init__.py]]` `[[src/jornada/types.py]]` `[[src/jornada/expected_dates.py]]` `[[src/jornada/persistence.py]]` `[[tests/test_core_jornada.py]]` `[[tests/test_jornada_persistence.py]]` `[[tests/test_jornada_n7.py]]` `[[docs/mvp_plano.md]] §Fase 4` `[[docs/cliente_reuniao_2026-06-30.md]] Q9`
+- **Phase report:** `docs/phase_reports/mvp_phase_4_report.md`

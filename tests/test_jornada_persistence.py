@@ -119,6 +119,11 @@ def fake_data_layer(monkeypatch: pytest.MonkeyPatch):
         df = state["expected"]
         mask = df[key_column] == key_value
         for col, val in updates.items():
+            # Coerce date -> Timestamp antes de atribuir a col datetime64.
+            if col in ("actual_date", "last_actual_date", "expected_date",
+                       "created_at", "updated_at") and val is not None:
+                if isinstance(val, date) and not isinstance(val, datetime):
+                    val = pd.Timestamp(val)
             df.loc[mask, col] = val
 
     def _append_row(table: str, row: dict) -> None:

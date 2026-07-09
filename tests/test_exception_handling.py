@@ -118,22 +118,23 @@ def _make_client_session(
 
 
 def test_no_bare_except() -> None:
-    """AST scan: src/core/*.py NAO pode conter ``except:`` cego (N7 E1).
+    """AST scan: src/core/*.py e src/jornada/*.py NAO pode conter ``except:`` cego (N7 E1).
 
     Excecoes legitimas sao ``except KeyError:``, ``except (ValueError, TypeError):``
     -- estas NAO disparam este teste porque o handler tem tipo de excecao.
     """
-    src_dir = Path(__file__).resolve().parents[1] / "src" / "core"
+    repo_root = Path(__file__).resolve().parents[1] / "src"
     bare_excepts: list[tuple[str, int]] = []
-    for py_file in src_dir.glob("*.py"):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ExceptHandler) and node.type is None:
-                # ``except:`` sem tipo = bare except = proibido
-                rel = py_file.name
-                bare_excepts.append((rel, node.lineno))
+    for sub in ("core", "jornada"):
+        for py_file in (repo_root / sub).glob("*.py"):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ExceptHandler) and node.type is None:
+                    # ``except:`` sem tipo = bare except = proibido
+                    rel = f"{sub}/{py_file.name}"
+                    bare_excepts.append((rel, node.lineno))
     assert not bare_excepts, (
-        f"N7 E1 VIOLATION: bare ``except:`` found in src/core/: {bare_excepts}"
+        f"N7 E1 VIOLATION: bare ``except:`` found: {bare_excepts}"
     )
 
 
@@ -274,28 +275,28 @@ def test_load_client_sessions_empty_data() -> None:
 
 
 def test_logging_not_print() -> None:
-    """AST scan: src/core/*.py NAO pode conter ``print(`` -- so' ``logging``.
+    """AST scan: src/core/*.py e src/jornada/*.py NAO pode conter ``print(`` -- so' ``logging``.
 
     Ruff custom rule F841 + AST simples. Bare ``print`` quebra N7 E3.
     Excecao: o nome da funcao ``_print_*`` NAO conta (e' so' o token ``print``).
     """
-    src_dir = Path(__file__).resolve().parents[1] / "src" / "core"
+    repo_root = Path(__file__).resolve().parents[1] / "src"
     print_calls: list[tuple[str, int]] = []
-    for py_file in src_dir.glob("*.py"):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
+    for sub in ("core", "jornada"):
+        for py_file in (repo_root / sub).glob("*.py"):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
                 func = node.func
-                # print(...) como chamada direta
+                rel = f"{sub}/{py_file.name}"
                 if isinstance(func, ast.Name) and func.id == "print":
-                    rel = py_file.name
                     print_calls.append((rel, node.lineno))
                 # tambem capta ``builtins.print(...)`` (raro, mas possivel)
                 elif isinstance(func, ast.Attribute) and func.attr == "print":
-                    rel = py_file.name
                     print_calls.append((rel, node.lineno))
     assert not print_calls, (
-        f"N7 E3 VIOLATION: ``print(`` found in src/core/: {print_calls}"
+        f"N7 E3 VIOLATION: ``print(`` found in src/core or src/jornada: {print_calls}"
     )
 
 
@@ -599,3 +600,122 @@ def test_frequency_fixture_json_is_loadable() -> None:
             "attendance_rate",
             "max_consecutive_missed",
         }
+
+
+# ---------------------------------------------------------------------------
+# Fase 4 (MVP Jornada Clinica): jornada N7 compliance
+# ---------------------------------------------------------------------------
+
+
+def test_jornada_pure_functions_have_no_internal_try_except() -> None:
+    """AST scan: expected_dates.py e types.py NAO tem try/except (N7 E5 -- pure).
+
+    Funcoes puras em src/jornada/expected_dates.py e src/jornada/types.py
+    devem levantar excecoes nativas (TypeError, ValueError) -- nunca
+    capturar internamente. Tratamento fica em persistence.py (N7 E6).
+    """
+    jornada_dir = Path(__file__).resolve().parents[1] / "src" / "jornada"
+    for filename in ("expected_dates.py", "types.py"):
+        py_file = jornada_dir / filename
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            assert not isinstance(node, ast.Try), (
+                f"N7 E5 VIOLATION: {filename} deve ser puro, sem try/except interno. "
+                f"Encontrado Try em linha {node.lineno}. "
+                f"Tratamento pertence a persistence.py (N7 E6)."
+            )
+
+
+def test_jornada_exception_message_is_portuguese() -> None:
+    """TypeError nativo em jornada tem mensagem em PT-BR (N7 E2)."""
+    from src.jornada import apply_last_actual_date, compute_next_expected_date
+
+    with pytest.raises(TypeError) as exc_info:
+        apply_last_actual_date([], [], None)  # type: ignore[arg-type]
+    msg = str(exc_info.value).lower()
+    assert "today" in msg and "date" in msg, (
+        f"mensagem deve mencionar today + date (got: {msg!r})"
+    )
+    assert "verifique" in msg or "caller" in msg, (
+        f"mensagem deve ter contexto PT-BR (got: {msg!r})"
+    )
+
+    with pytest.raises(TypeError) as exc_info:
+        compute_next_expected_date([], None)  # type: ignore[arg-type]
+    msg = str(exc_info.value).lower()
+    assert "today" in msg and "date" in msg
+    assert "verifique" in msg or "caller" in msg
+
+
+def test_jornada_persistence_uses_logger_module() -> None:
+    """``src/jornada/persistence.py`` usa ``logging.getLogger`` (N7 E6 boundary)."""
+    persistence_file = (
+        Path(__file__).resolve().parents[1]
+        / "src" / "jornada" / "persistence.py"
+    )
+    src = persistence_file.read_text(encoding="utf-8")
+    assert "import logging" in src, (
+        "persistence.py (boundary N7 E6) deve importar logging"
+    )
+    assert "logging.getLogger" in src, (
+        "persistence.py deve usar logging.getLogger(__name__)"
+    )
+
+
+def test_jornada_persistence_captures_io_errors_pt_br(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """sync_last_actual_dates NAO levanta quando data_layer falha (N7 E6).
+
+    Cenario: expected NAO vazio + appointments com 1 match. Patch em
+    ``data_layer.update_row`` para sempre levantar FileNotFoundError.
+    O boundary deve capturar, logar em PT-BR e retornar 0.
+
+    Patches precisam ir em src.data_layer (sync_last_actual_dates faz
+    `from src.data_layer import load_table, update_row` lazy).
+    """
+    import src.data_layer as data_layer
+    from src.jornada import persistence
+
+    expected_df = pd.DataFrame([{
+        "expected_appointment_id": "ea_new_001", "patient_id": "p1",
+        "plan_id": "plan1", "plan_item_id": "item1", "session_index": 1,
+        "expected_date": pd.Timestamp("2026-07-09"), "actual_date": pd.NaT,
+        "status": "planned", "last_actual_date": pd.NaT, "source": "pdf_wizard",
+        "created_at": pd.Timestamp("2026-07-01"), "updated_at": pd.Timestamp("2026-07-01"),
+    }])
+    appointments_df = pd.DataFrame([{
+        "appointment_id": "a1", "patient_id": "p1",
+        "appointment_start": pd.Timestamp("2026-07-09 14:00"),
+        "status": "Atendido",
+    }])
+
+    def _load(name):
+        return expected_df if name == "expected_appointments" else appointments_df
+
+    def _boom(*args, **kwargs):
+        raise FileNotFoundError("arquivo sumiu")
+
+    monkeypatch.setattr(data_layer, "load_table", _load, raising=False)
+    monkeypatch.setattr(data_layer, "update_row", _boom, raising=False)
+
+    with caplog.at_level(logging.ERROR, logger="src.jornada.persistence"):
+        result = persistence.sync_last_actual_dates(today=date(2026, 7, 9))
+
+    assert result == 0, (
+        f"sync_last_actual_dates deve retornar 0 quando update_row falha "
+        f"(got: {result!r})"
+    )
+    error_msgs = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert any("nao encontrado" in m.lower() for m in error_msgs), (
+        f"esperava msg PT-BR 'nao encontrado' (got: {error_msgs!r})"
+    )
+
+
+def _empty_expected_df() -> pd.DataFrame:
+    """DataFrame schema de expected_appointments vazio (helper de test)."""
+    return pd.DataFrame(columns=[
+        "expected_appointment_id", "patient_id", "plan_id", "plan_item_id",
+        "session_index", "expected_date", "actual_date", "status",
+        "last_actual_date", "source", "created_at", "updated_at",
+    ])

@@ -397,7 +397,8 @@ def _ts_to_date(value: Any) -> date:
 
     Raises ``ValueError`` se valor ausente -- caller decide o que fazer.
     """
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    # ``pd.isna`` cobre None, NaN float, e NaT (pd.NaT NAO e' None nem float).
+    if pd.isna(value):
         raise ValueError(f"date value ausente: {value!r}")
     if isinstance(value, pd.Timestamp):
         return value.date()
@@ -409,12 +410,13 @@ def _ts_to_date(value: Any) -> date:
 
 
 def _ts_to_date_or_none(value: Any) -> date | None:
-    """Versao tolerante a None para campos nullable."""
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    """Versao tolerante a None / NaT para campos nullable."""
+    # ``pd.isna`` cobre None, NaN float, e NaT (que nao e' None nem float).
+    if pd.isna(value):
         return None
     try:
         return _ts_to_date(value)
-    except ValueError:
+    except (ValueError, TypeError):
         return None
 
 
@@ -440,7 +442,8 @@ def _to_int(value: Any) -> int:
 
     Raises ``ValueError`` se ausente ou NaN.
     """
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    # ``pd.isna`` cobre None, NaN float, e pd.NA (Int64 nullable).
+    if pd.isna(value):
         raise ValueError(f"int value ausente: {value!r}")
     return int(value)
 
