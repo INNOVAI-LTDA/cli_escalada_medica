@@ -1,1 +1,1 @@
-alert_id,patient_id,plan_id,category,alert_type,description,priority,status,created_at,comment
+alert_id,patient_id,plan_id,category,alert_type,description,priority,status,created_at,comment,plan_item_id,expected_date,severity,owner_role,last_checked_at,justification_text,justification_by,justification_at,reopen_reason

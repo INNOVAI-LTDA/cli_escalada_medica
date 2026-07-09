@@ -133,7 +133,11 @@ if (-not $Phase) {
         "*test_core_frequency*"    { "Fase 2 - Calculo de frequencia" }
         "*test_core_alerts*"       { "Fase 3 - Alertas e deteccao de padroes" }
         "*test_core_reports*"      { "Fase 4 - Relatorios consolidados" }
-        "tests/"                   { "Caminho B - suite completa (atual: Fase 1)" }
+        "*test_alerts_severity*"   { "Fase 5 - Alert generator (severity classifier)" }
+        "*test_alerts_generator*"  { "Fase 5 - Alert generator (pure function)" }
+        "*test_alerts_persistence*" { "Fase 5 - Alert generator (boundary)" }
+        "*test_alerts*"            { "Fase 5 - Alert generator (MVP Jornada Clinica)" }
+        "tests/"                   { "Caminho B + MVP Jornada Clinica - suite completa (atual: Fase 5)" }
         default                    { "Fase ? (rotulo nao inferido de '$TestPattern')" }
     }
 }

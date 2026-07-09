@@ -48,7 +48,7 @@ Coexistencia com Caminho B:
 from __future__ import annotations
 
 import importlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from src.alerts import severity, types
 from src.alerts.severity import (
@@ -88,7 +88,7 @@ _LAZY_ATTRS: dict[str, str] = {
 }
 
 
-def __getattr__(name: str):  # noqa: D401 -- PEP 562 protocol
+def __getattr__(name: str) -> Any:  # noqa: D401, ANN202, ANN401 -- PEP 562 protocol
     """Resolve atributos lazy (generator/persistence) -- adicionados no Commit 2."""
     module_path = _LAZY_ATTRS.get(name)
     if module_path is None:

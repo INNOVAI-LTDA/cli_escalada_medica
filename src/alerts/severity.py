@@ -43,8 +43,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from src.alerts.types import AlertRecord, OwnerRole, Severity
-
+from src.alerts.types import OwnerRole, Severity
 
 # ---------------------------------------------------------------------------
 # Constantes -- textos canonicos (sem acento nas chaves de dicionario para
@@ -88,12 +87,12 @@ _DESCRICAO_STATUS_PENDENTE: Final[str] = (
 )
 
 #: Severidades.
-_SEVERITY_HIGH: Final[Literal["high"]] = "high"
-_SEVERITY_MEDIUM: Final[Literal["medium"]] = "medium"
+_SEVERITY_HIGH: Severity = "high"
+_SEVERITY_MEDIUM: Severity = "medium"
 
 #: Owner roles.
-_OWNER_ENFERMAGEM: Final[Literal["enfermagem"]] = "enfermagem"
-_OWNER_AGENDAMENTO: Final[Literal["agendamento"]] = "agendamento"
+_OWNER_ENFERMAGEM: OwnerRole = "enfermagem"
+_OWNER_AGENDAMENTO: OwnerRole = "agendamento"
 
 
 # ---------------------------------------------------------------------------
@@ -229,15 +228,15 @@ def _fmt_descricao(template: str, expected_date_iso: str | None) -> str:
     (Commit 2) substitui depois via :func:`str.format`. Chamadas com
     data ja preenchida (testes integrados no Commit 2) recebem a string
     formatada.
+
+    N7 E5: funcao pura -- ``str.format`` levanta ``IndexError`` /
+    ``KeyError`` se o template nao tiver ``{}``. Esse e' erro de
+    caller/programador, nao erro de runtime -- deixa subir (espelha o
+    tratamento de :func:`src.jornada.expected_dates`).
     """
     if expected_date_iso is None:
         return template
-    try:
-        return template.format(expected_date_iso)
-    except (IndexError, KeyError, ValueError):
-        # Template nao tem ``{}`` -- retorna cru. Defensivo: nao
-        # levanta porque e' formatacao de mensagem, nao logica.
-        return template
+    return template.format(expected_date_iso)
 
 
 __all__ = [

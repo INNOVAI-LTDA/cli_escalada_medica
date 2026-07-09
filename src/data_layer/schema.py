@@ -57,6 +57,15 @@ _DATE_COLUMNS = {
     ("weight_entries", "measurement_date"),
     ("satisfaction_entries", "date"),
     ("alerts", "created_at"),
+    # --- MVP Jornada Clínica (Fase 5: alert generator) ---
+    # ``last_checked_at`` e' tocado em cada re-run de ``sync_alerts``
+    # para o caminho idempotente (atualiza em vez de duplicar). Ver
+    # decisao D7 do plano. ``justification_at`` e' setado pelo workflow
+    # Fase 6 quando o alerta e' justificado. ``expected_date`` e' chave
+    # do dedup natural (D7 do plano).
+    ("alerts", "last_checked_at"),
+    ("alerts", "justification_at"),
+    ("alerts", "expected_date"),
     # --- MVP Jornada Clínica (Fase 2.5) ---
     # expected_appointments: 5 TIMESTAMP columns —
     # ``expected_date`` + ``actual_date`` (NULL initial, XLSX popula) +

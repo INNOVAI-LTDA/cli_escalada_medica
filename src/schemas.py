@@ -125,6 +125,25 @@ EXPECTED_SCHEMAS: dict[str, list[str]] = {
         "status",
         "created_at",
         "comment",
+        # --- MVP Jornada Clinica (Fase 5: alert generator) ---
+        # Colunas adicionadas por ``sync_alerts`` (ver ``src/alerts/persistence.py``).
+        # Sem CHECK no DDL (decisao D6 do plano) -- enums sao validados em
+        # app code (``src/alerts/severity.py``). A coluna ``status``
+        # existente e' reusada (Caminho B escreve "Aberto" / "Em analise" /
+        # "Resolvido"; MVP-Fase-5 escreve "open" -- coexistem).
+        #
+        # ``plan_item_id`` e' chave do dedup natural
+        # ``(patient_id, plan_item_id, expected_date, status)`` -- sem
+        # ela o boundary nao consegue idempotenciar.
+        "plan_item_id",
+        "expected_date",
+        "severity",
+        "owner_role",
+        "last_checked_at",
+        "justification_text",
+        "justification_by",
+        "justification_at",
+        "reopen_reason",
     ],
     "data_quality_issues": ["issue_id", "source", "severity", "issue_type", "description", "patient_id", "field_name"],
     # --- MVP Jornada Clínica (Fase 2.5: expected_appointments) ---

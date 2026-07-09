@@ -118,14 +118,15 @@ def _make_client_session(
 
 
 def test_no_bare_except() -> None:
-    """AST scan: src/core/*.py e src/jornada/*.py NAO pode conter ``except:`` cego (N7 E1).
+    """AST scan: src/core/*.py, src/jornada/*.py e src/alerts/*.py NAO
+    pode conter ``except:`` cego (N7 E1).
 
     Excecoes legitimas sao ``except KeyError:``, ``except (ValueError, TypeError):``
     -- estas NAO disparam este teste porque o handler tem tipo de excecao.
     """
     repo_root = Path(__file__).resolve().parents[1] / "src"
     bare_excepts: list[tuple[str, int]] = []
-    for sub in ("core", "jornada"):
+    for sub in ("core", "jornada", "alerts"):
         for py_file in (repo_root / sub).glob("*.py"):
             tree = ast.parse(py_file.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -275,14 +276,15 @@ def test_load_client_sessions_empty_data() -> None:
 
 
 def test_logging_not_print() -> None:
-    """AST scan: src/core/*.py e src/jornada/*.py NAO pode conter ``print(`` -- so' ``logging``.
+    """AST scan: src/core/*.py, src/jornada/*.py e src/alerts/*.py NAO
+    pode conter ``print(`` -- so' ``logging``.
 
     Ruff custom rule F841 + AST simples. Bare ``print`` quebra N7 E3.
     Excecao: o nome da funcao ``_print_*`` NAO conta (e' so' o token ``print``).
     """
     repo_root = Path(__file__).resolve().parents[1] / "src"
     print_calls: list[tuple[str, int]] = []
-    for sub in ("core", "jornada"):
+    for sub in ("core", "jornada", "alerts"):
         for py_file in (repo_root / sub).glob("*.py"):
             tree = ast.parse(py_file.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -296,7 +298,7 @@ def test_logging_not_print() -> None:
                 elif isinstance(func, ast.Attribute) and func.attr == "print":
                     print_calls.append((rel, node.lineno))
     assert not print_calls, (
-        f"N7 E3 VIOLATION: ``print(`` found in src/core or src/jornada: {print_calls}"
+        f"N7 E3 VIOLATION: ``print(`` found in src/core or src/jornada or src/alerts: {print_calls}"
     )
 
 
@@ -719,3 +721,128 @@ def _empty_expected_df() -> pd.DataFrame:
         "session_index", "expected_date", "actual_date", "status",
         "last_actual_date", "source", "created_at", "updated_at",
     ])
+
+
+# ---------------------------------------------------------------------------
+# Fase 5 (MVP Jornada Clinica): alerts N7 compliance
+# ---------------------------------------------------------------------------
+
+
+def test_alerts_pure_functions_have_no_internal_try_except() -> None:
+    """AST scan: severity.py, generator.py e types.py NAO tem try/except (N7 E5).
+
+    Funcoes puras no modulo ``src/alerts/`` devem levantar excecoes
+    nativas (TypeError, ValueError) -- nunca capturar internamente.
+    Tratamento fica em ``persistence.py`` (N7 E6).
+    """
+    alerts_dir = Path(__file__).resolve().parents[1] / "src" / "alerts"
+    for filename in ("severity.py", "generator.py", "types.py"):
+        py_file = alerts_dir / filename
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            assert not isinstance(node, ast.Try), (
+                f"N7 E5 VIOLATION: {filename} deve ser puro, sem try/except interno. "
+                f"Encontrado Try em linha {node.lineno}. "
+                f"Tratamento pertence a persistence.py (N7 E6)."
+            )
+
+
+def test_alerts_exception_message_is_portuguese() -> None:
+    """TypeError/ValueError nativos em alerts tem mensagem em PT-BR (N7 E2)."""
+    from src.alerts.severity import classify
+
+    with pytest.raises(ValueError) as exc_info:
+        classify("", "Semanal")
+    msg = str(exc_info.value).lower()
+    assert "item_category" in msg or "vazio" in msg
+    assert "caller" in msg or "verifique" in msg or "fallback" in msg
+
+    with pytest.raises(TypeError) as exc_info:
+        classify(123, "Semanal")  # type: ignore[arg-type]
+    msg = str(exc_info.value).lower()
+    assert "item_category" in msg
+    assert "str" in msg
+    assert "verifique" in msg or "caller" in msg
+
+
+def test_alerts_persistence_uses_logger_module() -> None:
+    """``src/alerts/persistence.py`` usa ``logging.getLogger`` (N7 E6 boundary)."""
+    persistence_file = (
+        Path(__file__).resolve().parents[1]
+        / "src" / "alerts" / "persistence.py"
+    )
+    src = persistence_file.read_text(encoding="utf-8")
+    assert "import logging" in src, (
+        "persistence.py (boundary N7 E6) deve importar logging"
+    )
+    assert "logging.getLogger" in src, (
+        "persistence.py deve usar logging.getLogger(__name__)"
+    )
+
+
+def test_alerts_persistence_captures_io_errors_pt_br(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``sync_alerts`` NAO levanta quando data_layer falha (N7 E6).
+
+    Cenario: expected NAO vazio + 1 alerta. Patch em
+    ``data_layer.append_row`` para sempre levantar FileNotFoundError.
+    O boundary deve capturar, logar em PT-BR e retornar 0.
+
+    Patches vao em ``src.data_layer`` (sync_alerts faz `from
+    src.data_layer import ...` lazy -- mesmo pattern de Fase 4).
+    """
+    import src.data_layer as data_layer
+    from src.alerts import persistence
+
+    expected_df = pd.DataFrame([{
+        "expected_appointment_id": "ea_new_001", "patient_id": "p1",
+        "plan_id": "plan1", "plan_item_id": "item1", "session_index": 1,
+        "expected_date": pd.Timestamp("2026-06-01"), "actual_date": pd.NaT,
+        "status": "planned", "last_actual_date": pd.NaT, "source": "pdf_wizard",
+        "created_at": pd.Timestamp("2026-01-01"), "updated_at": pd.Timestamp("2026-01-01"),
+    }])
+    items_df = pd.DataFrame([{
+        "plan_item_id": "item1", "plan_id": "plan1", "patient_id": "p1",
+        "category": "Injetaveis", "frequency_type": "Semanal",
+        "budget_code": "", "raw_name": "", "sessions_expected": 12,
+        "periodicity_days": 7, "frequency_text": "Semanal",
+        "source": "pdf_wizard", "needs_manual_review": False,
+    }])
+    alerts_df = pd.DataFrame(columns=[
+        "alert_id", "patient_id", "plan_id", "category",
+        "alert_type", "description", "priority", "status",
+        "created_at", "comment",
+        "plan_item_id", "expected_date",
+        "severity", "owner_role", "last_checked_at",
+        "justification_text", "justification_by",
+        "justification_at", "reopen_reason",
+    ])
+
+    def _load(name):
+        return {
+            "expected_appointments": expected_df,
+            "appointments": pd.DataFrame(),
+            "treatment_plan_items": items_df,
+            "alerts": alerts_df,
+        }[name]
+
+    def _boom(*args, **kwargs):
+        raise FileNotFoundError("arquivo sumiu")
+
+    monkeypatch.setattr(data_layer, "load_table", _load, raising=False)
+    monkeypatch.setattr(data_layer, "append_row", _boom, raising=False)
+    monkeypatch.setattr(data_layer, "update_row", _boom, raising=False)
+
+    with caplog.at_level(logging.ERROR, logger="src.alerts.persistence"):
+        result = persistence.sync_alerts(today=date(2026, 7, 9))
+
+    assert result == 0, (
+        f"sync_alerts deve retornar 0 quando append_row falha (got: {result!r})"
+    )
+    error_msgs = [
+        r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
+    ]
+    assert any("alerts" in m.lower() for m in error_msgs), (
+        f"esperava msg PT-BR mencionando 'alerts' (got: {error_msgs!r})"
+    )
