@@ -22,6 +22,13 @@ data/pacientes_e_planos/
 # before running `scripts/validate_end_to_end.py --data=csv`.
 data/new/
 
+# `data/mock/` is reserved as a directory placeholder (only `.gitkeep` is
+# tracked). Real client dumps MUST go in `data/new/` (above), NOT here.
+# LGPD: the file names themselves (e.g. "Agendamentos Laercio.xlsx") leak
+# PII (patient name) even if the contents are redacted.
+data/mock/*
+!data/mock/.gitkeep
+
 # Hypothesis / pytest caches
 .hypothesis/
 .pytest_cache/
