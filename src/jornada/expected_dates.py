@@ -28,8 +28,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import replace
-from datetime import date, datetime, timedelta
-from typing import Iterable
+from datetime import date, timedelta
 
 from src.core.frequency import _to_date
 from src.jornada.types import ExpectedAppointment, RealAppointment
