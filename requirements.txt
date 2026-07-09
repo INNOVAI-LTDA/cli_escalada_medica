@@ -16,3 +16,22 @@ psycopg[binary]>=3.2,<4
 # Pillow is used by scripts/pdf_lab.py (dev CLI for zone visualization).
 pymupdf>=1.24,<2
 Pillow>=10,<12
+
+# API REST de observabilidade (MVP Jornada Clinica, Fase 3).
+# FastAPI e' o servidor HTTP; uvicorn e' o ASGI runner. Endpoints
+# em src/api/app.py expoem GET /tables, /tables/{name}, etc., para
+# inspecionar o data layer pos-import PDF. ``fastapi`` import
+# lazy em src/api/app.py para nao afetar o cold start do Streamlit.
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+# starlette e httpx sao dependencias transitivas do fastapi[standard],
+# mas o projeto usa starlette.testclient (via tests/test_api.py) e o
+# pip em uma instalacao fresh pega starlette>=1.3, que migrou o
+# TestClient para o pacote ``httpx2`` (fork vendored, pypi.org/project/httpx2/).
+# Pinamos starlette<1 para permanecer no caminho ``httpx`` original
+# (fastapi 0.135 aceita starlette>=0.46, entao o range e' seguro) e
+# listamos httpx explicitamente para o ``import httpx`` em starlette
+# 0.52.x resolver. Licao: ver logs/test_core_20260707-150320.log
+# (collection error de test_api.py em instalacao fresh).
+starlette>=0.46,<1
+httpx>=0.27,<0.29
