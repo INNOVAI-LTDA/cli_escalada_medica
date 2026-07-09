@@ -327,6 +327,114 @@ def test_from_preview_rows_groups_by_filename_across_candidates():
 # ---------------------------------------------------------------------------
 
 
+def test_from_preview_rows_recomputes_periodicity_days_from_frequency_type():
+    """``periodicity_days`` must be recomputed from the canonical
+    ``frequency_type`` chosen via the dropdown — not carried over
+    stale from the parser.
+
+    Bug pre-fix: when the user manually picked ``"semanal"`` for
+    an item the PDF had parsed as ``frequency_type=None``
+    (no explicit frequency line), ``periodicity_days`` was left
+    as ``None`` and ``_build_expected_appointment_rows`` then
+    collapsed the sessions to a single row at ``issue_date``.
+    """
+    candidates = [
+        _candidate(
+            items=[
+                {
+                    "raw_name": "Morpheus",
+                    # Parser left these empty (PDF had no frequency line).
+                    "category": "Estética",
+                    "sessions_expected": 12,
+                    "frequency_text": "1x/semana",
+                    "frequency_type": None,
+                    # Parser also left periodicity_days unset.
+                    "periodicity_days": None,
+                    "needs_manual_review": False,
+                },
+            ],
+        )
+    ]
+    rows = _build_preview_rows(candidates)
+    # User fills the dropdown manually.
+    rows.loc[0, "frequencia"] = "semanal"
+
+    out = _from_preview_rows(rows, candidates)
+    assert out[0]["items"][0]["frequency_type"] == "semanal"
+    assert out[0]["items"][0]["periodicity_days"] == 7
+
+
+def test_from_preview_rows_recomputes_periodicity_days_for_all_options():
+    """Each :data:`FREQUENCY_OPTIONS` entry maps to the right
+    ``periodicity_days`` after the round-trip — guards against a
+    future refactor that splits ``derive_periodicity`` from the
+    wizard and silently breaks the sync."""
+    expected = {
+        "dose unica": None,
+        "diario": 1,
+        "a cada 5 dias": 5,
+        "a cada 10 dias": 10,
+        "semanal": 7,
+        # ``quinzenal`` is 15 (calendar weeks, not 14 days
+        # arithmetic). Matches ``derive_periodicity`` and the
+        # docs in ``src/pdf_importer/frequency.py``.
+        "quinzenal": 15,
+        "mensal": 30,
+        "bimestral": 60,
+        "trimestral": 90,
+    }
+    for option, want in expected.items():
+        candidates = [
+            _candidate(
+                items=[
+                    {
+                        "raw_name": "Item",
+                        "category": "",
+                        "sessions_expected": 4,
+                        "frequency_text": "",
+                        "frequency_type": None,
+                        "periodicity_days": None,
+                        "needs_manual_review": False,
+                    },
+                ]
+            )
+        ]
+        rows = _build_preview_rows(candidates)
+        rows.loc[0, "frequencia"] = option
+        out = _from_preview_rows(rows, candidates)
+        got = out[0]["items"][0]["periodicity_days"]
+        assert got == want, f"{option!r} -> {got}, want {want}"
+
+
+def test_from_preview_rows_periodicity_days_none_when_frequency_unchosen():
+    """Leaving the dropdown empty must produce ``periodicity_days=None``,
+    which is the sentinel ``_build_expected_appointment_rows``
+    uses to emit a single row (the legacy "item sem
+    periodicidade" behaviour). This pins that the post-fix code
+    does NOT invent a default where the operator left none."""
+    candidates = [
+        _candidate(
+            items=[
+                {
+                    "raw_name": "Item",
+                    "category": "",
+                    "sessions_expected": 1,
+                    "frequency_text": "",
+                    "frequency_type": None,
+                    "periodicity_days": None,
+                    "needs_manual_review": False,
+                },
+            ]
+        )
+    ]
+    rows = _build_preview_rows(candidates)
+    rows.loc[0, "frequencia"] = ""
+
+    out = _from_preview_rows(rows, candidates)
+    assert out[0]["items"][0]["frequency_type"] is None
+    assert out[0]["items"][0]["periodicity_days"] is None
+
+
 def test_frequency_options_match_user_spec():
     """Pin the dropdown's option list — the operator picked
     these exact values in June 2026 and the order is part of the

@@ -58,6 +58,7 @@ import streamlit as st
 from src.components.empty_states import render_empty
 from src.components.kpi_cards import render_kpis
 from src.navigation import open_patient
+from src.pdf_importer.frequency import derive_periodicity
 
 _UPLOADER_KEY = "import_pdf_files"
 _READ_BUTTON_KEY = "import_pdf_read"
@@ -397,13 +398,25 @@ def _from_preview_rows(
             sessoes_int = (
                 int(sessoes_raw) if pd.notna(sessoes_raw) else None
             )
+            freq_type = (row.get("frequencia") or None)
+            # Always recompute ``periodicity_days`` from the
+            # canonical ``frequency_type`` selected via the dropdown
+            # — the user can override the parse-time guess, and
+            # leaving ``periodicity_days`` as a stale value from
+            # the parser (or NULL when the PDF had no
+            # ``frequency_type``) collapses the expected
+            # appointments to a single row. See the rule in
+            # ``docs/exception_catalog.md`` / memory
+            # ``[[expected-appointments-freq-sync]]``.
+            periodicity_days = derive_periodicity(freq_type)
             new_items.append(
                 {
                     "raw_name": (row.get("procedimento") or None),
                     "category": (row.get("categoria") or None),
                     "sessions_expected": sessoes_int,
                     "frequency_text": (row.get("desc_frequencia") or None),
-                    "frequency_type": (row.get("frequencia") or None),
+                    "frequency_type": freq_type,
+                    "periodicity_days": periodicity_days,
                     "needs_manual_review": bool(row.get("revisao", False)),
                 }
             )
@@ -528,7 +541,10 @@ def _handle_import_click(edited: pd.DataFrame) -> dict:
     to the patient ficha, show errors, etc.).
     """
     try:
-        from src.pdf_importer import persist_rows, validate_rows
+        from src.pdf_importer import (
+            instrumented_persist_rows,
+            validate_rows,
+        )
     except ImportError as exc:
         st.error(
             f"Dependência ausente ({exc.name}). "
@@ -563,7 +579,7 @@ def _handle_import_click(edited: pd.DataFrame) -> dict:
             "replace_plan": bool(candidate.get("dup_plan_id")),
         }
         try:
-            result = persist_rows(
+            result = instrumented_persist_rows(
                 candidate,
                 dedup_action=dedup_action,
                 logger=logger,
