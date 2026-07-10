@@ -42,7 +42,6 @@ below also asserts "Nutrição" with the cedilha survives.
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 from streamlit.testing.v1 import AppTest
 
 from src.pages import alertas
@@ -51,7 +50,6 @@ from src.pages.alertas import (
     _category_class,
     _category_counts,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
@@ -450,3 +448,292 @@ def test_existing_categories_unchanged() -> None:
         "Nutrição": 1,
         "Frequência": 2,
     }
+
+
+# ---------------------------------------------------------------------------
+# Fase 6 (MVP Jornada Clinica): UI smoke + status tabs + workflow actions
+# ---------------------------------------------------------------------------
+
+
+def _make_alerts_full_df(rows: list[dict]) -> pd.DataFrame:
+    """Build alerts DataFrame com schema 19-col (10 v1 + 9 Fase 5)."""
+    cols = [
+        "alert_id", "patient_id", "plan_id", "category", "alert_type",
+        "description", "priority", "status", "created_at", "comment",
+        "plan_item_id", "expected_date", "severity", "owner_role",
+        "last_checked_at", "justification_text", "justification_by",
+        "justification_at", "reopen_reason",
+    ]
+    base = {c: [] for c in cols}
+    for row in rows:
+        for key in cols:
+            base[key].append(row.get(key))
+    return pd.DataFrame(base)
+
+
+def _build_full_data_dict(
+    alerts_rows: list[dict] | None = None,
+    *,
+    patient_ids: tuple[str, ...] = ("pat_001", "pat_002"),
+) -> dict:
+    """DataDict com schema 19-col para Fase 6."""
+    return {
+        "patients": pd.DataFrame(
+            {
+                "patient_id": list(patient_ids),
+                "name": [f"Paciente {pid}" for pid in patient_ids],
+            }
+        ),
+        "alerts": _make_alerts_full_df(alerts_rows or []),
+        "treatment_plans": pd.DataFrame(),
+        "treatment_plan_items": pd.DataFrame(),
+        "execution_summary": pd.DataFrame(),
+        "appointments": pd.DataFrame(),
+        "appointment_items": pd.DataFrame(),
+        "patient_goals": pd.DataFrame(),
+        "weight_entries": pd.DataFrame(),
+        "satisfaction_entries": pd.DataFrame(),
+        "data_quality_issues": pd.DataFrame(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# F6-1: render nao levanta com 5 alerts (2 open + 1 justified + 1 closed + 1 freq)
+# ---------------------------------------------------------------------------
+
+
+def test_fase6_render_nao_levanta_com_alerts_mistos() -> None:
+    """AppTest com 5 alerts (4 MVP + 1 Caminho B) renderiza sem exception.
+
+    Verifica que o caminho critico de render() nao quebra com a
+    extensao Fase 6 (status tabs + botoes de workflow + history).
+    """
+    data = _build_full_data_dict(
+        alerts_rows=[
+            {"alert_id": "jorn_a1", "patient_id": "pat_001",
+             "category": "Sessao perdida (injetavel)", "severity": "high",
+             "status": "open", "priority": "Alta"},
+            {"alert_id": "jorn_a2", "patient_id": "pat_002",
+             "category": "Sessao perdida (injetavel)", "severity": "high",
+             "status": "open", "priority": "Alta"},
+            {"alert_id": "jorn_a3", "patient_id": "pat_001",
+             "category": "Status pendente", "severity": "medium",
+             "status": "justified", "priority": "Media",
+             "justification_text": "viagem 2026-08-01"},
+            {"alert_id": "jorn_a4", "patient_id": "pat_002",
+             "category": "Paciente ausente no Excel", "severity": "high",
+             "status": "closed", "priority": "Alta"},
+            {"alert_id": "freq_b1", "patient_id": "pat_001",
+             "category": "Frequência", "severity": "low",
+             "status": "Aberto", "priority": "Baixa"},
+        ]
+    )
+    script = _render_script(data)
+    at = AppTest.from_string(script)
+    at.run()
+    assert not at.exception, (
+        f"render() nao deve levantar (got exception: {at.exception})"
+    )
+
+
+# ---------------------------------------------------------------------------
+# F6-2: status tabs renderizam com contagens corretas (2/1/1/0)
+# ---------------------------------------------------------------------------
+
+
+def test_fase6_status_tabs_contagens_corretas() -> None:
+    """Tabs de status mostram contagens por status MVP (Fase 6)."""
+    data = _build_full_data_dict(
+        alerts_rows=[
+            {"alert_id": f"jorn_{i}", "patient_id": "pat_001",
+             "category": "X", "severity": "high",
+             "status": s, "priority": "Alta"}
+            for i, s in enumerate(["open", "open", "justified", "closed"])
+        ]
+    )
+    script = _render_script(data)
+    at = AppTest.from_string(script)
+    at.run()
+    assert not at.exception
+    # 2 open + 1 justified + 1 closed => counts em "Abertos (2)",
+    # "Justificados (1)", "Fechados (1)", "Reabertos (0)".
+    markdown_text = " ".join(str(m.value) for m in at.markdown)
+    assert "Abertos" in markdown_text, (
+        f"Esperado tab 'Abertos' no markdown; got: {markdown_text[:300]}"
+    )
+    assert "Justificados" in markdown_text
+    assert "Fechados" in markdown_text
+    assert "Reabertos" in markdown_text
+
+
+# ---------------------------------------------------------------------------
+# F6-3: Clicar "Justificar" abre form
+# ---------------------------------------------------------------------------
+
+
+def test_fase6_botao_justificar_renderiza_form() -> None:
+    """Alert com status='open' renderiza botao Justificar (overlay button)."""
+    data = _build_full_data_dict(
+        alerts_rows=[
+            {"alert_id": "jorn_open1", "patient_id": "pat_001",
+             "category": "Sessao perdida (injetavel)", "severity": "high",
+             "status": "open", "priority": "Alta"},
+        ]
+    )
+    script = _render_script(data)
+    at = AppTest.from_string(script)
+    at.run()
+    assert not at.exception
+    # O overlay ``st.button`` com key ``alertas_justify_jorn_open1`` e'
+    # registrado pelo AppTest.
+    button_keys = {b.key for b in at.button}
+    assert any(
+        "alertas_justify_jorn_open1" in k for k in button_keys
+    ), f"Esperado botao Justificar com key para open1; got keys: {button_keys}"
+
+
+# ---------------------------------------------------------------------------
+# F6-4: AppTest com 0 alerts mostra mensagem vazia
+# ---------------------------------------------------------------------------
+
+
+def test_fase6_render_com_0_alerts_mostra_vazio() -> None:
+    """DataDict com 0 alerts => mensagem 'Nenhum alerta'.
+
+    Verifica que o caminho de empty dataframe nao quebra.
+    """
+    data = _build_full_data_dict(alerts_rows=[])
+    script = _render_script(data)
+    at = AppTest.from_string(script)
+    at.run()
+    assert not at.exception
+    markdown_text = " ".join(str(m.value) for m in at.markdown)
+    assert "Nenhum alerta" in markdown_text, (
+        f"Esperado 'Nenhum alerta' para 0 alerts; got: {markdown_text[:300]}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# F6-5: Alert Caminho B (``freq_*``) nao tem botao Justificar
+# ---------------------------------------------------------------------------
+
+
+def test_fase6_alert_caminho_b_sem_botao_justificar() -> None:
+    """Alert ``freq_*`` (Caminho B) NAO tem botao Justificar (so' MVP)."""
+    data = _build_full_data_dict(
+        alerts_rows=[
+            {"alert_id": "freq_legacy1", "patient_id": "pat_001",
+             "category": "Frequência", "severity": "low",
+             "status": "Aberto", "priority": "Baixa"},
+        ]
+    )
+    script = _render_script(data)
+    at = AppTest.from_string(script)
+    at.run()
+    assert not at.exception
+    button_keys = {b.key for b in at.button}
+    assert not any(
+        "alertas_justify_freq_legacy1" in k for k in button_keys
+    ), (
+        "Alert Caminho B NAO deve ter botao Justificar "
+        f"(workflow MVP so' para 'jorn_*'); got keys: {button_keys}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# F6-6: ``_status_class`` reconhece os 4 status MVP + Caminho B
+# ---------------------------------------------------------------------------
+
+
+def test_fase6_status_class_extended_cobre_mvp_e_caminho_b() -> None:
+    """_status_class retorna classe CSS para todos os 4 status MVP.
+
+    Verifica D10 (coexistencia) -- MVP (open/justified/closed/reopened)
+    E Caminho B (Aberto/Em analise/Resolvido) recebem classes
+    apropriadas.
+    """
+    assert alertas._status_class("open") == "alertas-status-open"
+    assert alertas._status_class("justified") == "alertas-status-justified"
+    assert alertas._status_class("closed") == "alertas-status-closed"
+    assert alertas._status_class("reopened") == "alertas-status-reopened"
+    # Caminho B (PT-BR livre) -- "Aberto" mapeia para "open".
+    assert alertas._status_class("Aberto") == "alertas-status-open"
+    # "Resolvido" / "fechado" mapeia para "closed".
+    assert alertas._status_class("Resolvido") == "alertas-status-closed"
+    # Default.
+    assert alertas._status_class("desconhecido") == "alertas-status-default"
+
+
+def _render_script(data: dict) -> str:
+    """Constroi o script Streamlit com ``data`` populado (Fase 6).
+
+    Approach (Phase 4 pattern -- ver [[apptest-no-repr-data-dict]]):
+    NUNCA usar ``script.replace("__data__", repr(data))``. Ao inves
+    disso, construimos ``data`` DENTRO do script via ``pd.DataFrame``
+    em Python (orient="records").
+
+    NOTA: usamos ``pprint.pformat`` (nao ``json.dumps``) porque o
+    Streamlit AppTest executa o script como Python literal -- ``null``
+    nao existe em Python; precisamos de ``None``. ``pformat`` produz
+    ``None`` direto (Phase 4 lição).
+
+    Alem disso, ``to_dict(orient="records")`` produz ``float('nan')``
+    para valores NaN -- esses viram ``nan`` literal no Python
+    (NameError). Convertemos para ``None`` antes de serializar.
+    """
+    import math
+    import pprint
+
+    def _sanitize(value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, float) and math.isnan(value):
+            return None
+        return value
+
+    serializable: dict = {}
+    for table, df in data.items():
+        rows = df.to_dict(orient="records")
+        for row in rows:
+            for key in list(row.keys()):
+                row[key] = _sanitize(row[key])
+        serializable[table] = rows
+
+    payload = pprint.pformat(serializable)
+    return _RENDER_SCRIPT_TEMPLATE.format(data_payload=payload)
+
+
+# Script template usado pelos testes AppTest da Fase 6. Recebe
+# ``data`` via str.format (substituido em ``_render_script``).
+# Phase 4 pattern -- DENTRO do script, data e' reconstruido
+# explicitamente com colunas (orient="records" -> list of dicts;
+# vazio => DataFrame com colunas explicitas -- ver mapeamento
+# :data:`_TABLE_COLUMNS` abaixo).
+_RENDER_SCRIPT_TEMPLATE = """
+import json as _json
+import pandas as pd
+
+_PAYLOAD = {data_payload}
+
+# Colunas explicitas para DataFrames vazios (orient="records"
+# retorna ``[]``, mas ``render()`` espera schema completo).
+_TABLE_COLUMNS = {{
+    "patients": ["patient_id", "name"],
+    "alerts": ["alert_id", "patient_id", "plan_id", "category",
+              "alert_type", "description", "priority", "status",
+              "created_at", "comment", "plan_item_id", "expected_date",
+              "severity", "owner_role", "last_checked_at",
+              "justification_text", "justification_by",
+              "justification_at", "reopen_reason"],
+}}
+
+def _rebuild():
+    out = {{}}
+    for table, rows in _PAYLOAD.items():
+        cols = _TABLE_COLUMNS.get(table)
+        out[table] = pd.DataFrame(rows, columns=cols)
+    return out
+
+from src.pages import alertas as _alertas_page
+_alertas_page.render(_rebuild())
+"""

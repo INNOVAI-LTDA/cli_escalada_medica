@@ -61,6 +61,13 @@ NEW_ID_PREFIX: dict[str, str] = {
     # ``pat_new``/``plan_new``/``item_new``/``goal_new``/``w_new``/
     # ``exec_new``/``srv_new``.
     "expected_appointments": "ea_new",
+    # --- MVP Jornada Clínica (Fase 6) ---
+    # ``alert_audit_log`` PK = audit_id, sintético ``audit_new_NNN``.
+    # Mintado pelo boundary ``src.alerts.audit.append_audit_entry`` a
+    # cada transicao do workflow de justificativa (created/justified/
+    # closed/reopened). Mesmo padrao das outras tabelas MVP: prefixo
+    # novo, unico entre todas as PK columns.
+    "alert_audit_log": "audit_new",
 }
 
 # Column-level type metadata used by ``load_all`` to round-trip through
@@ -86,6 +93,12 @@ _DATE_COLUMNS: dict[str, set[str]] = {
     # --- MVP Jornada Clínica (Fase 1) ---
     "service_catalog": {"created_at"},
     "service_review_queue": {"first_seen_at", "last_seen_at"},
+    # --- MVP Jornada Clínica (Fase 6) ---
+    # ``alert_audit_log.timestamp`` -- ISO 8601 com segundos, setado
+    # pelo boundary :mod:`src.alerts.audit` em cada ``append_audit_entry``.
+    # Espelha o registro de ``src/data_layer/schema.py::_DATE_COLUMNS``
+    # para o caso Postgres.
+    "alert_audit_log": {"timestamp"},
 }
 _BOOL_COLUMNS: dict[str, set[str]] = {
     "treatment_plans": {"is_renewal"},

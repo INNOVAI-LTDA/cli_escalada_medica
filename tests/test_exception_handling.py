@@ -5,21 +5,29 @@ Why this file is permanent (caminho_b_plano.md §2.1):
   tocam a fronteira. Phase 2 introduz ``frequency.py`` (funcoes puras) --
   ganhamos 1 teste novo: ``test_pure_functions_raise_domain_exceptions``.
 
-Cobertura atual (Phase 3):
+Cobertura atual (Phase 3 + Fase 6):
   1. test_no_bare_except -- AST scan: nenhum ``except:`` em src/core/
   2. test_no_traceback_in_user_logs -- placeholder Phase 2 (UI nao e' escopo)
   3. test_exception_message_is_portuguese -- ValueError em frequency.py tem PT-BR
   4. test_pure_functions_raise_domain_exceptions -- frequency.py raise ValueError
   5. test_boundary_functions_silently_translate -- load_clients({}) -> [] sem raise
   6. test_logging_not_print -- AST scan: nenhum ``print(`` em src/core/*.py
+                            + src/jornada/*.py + src/alerts/*.py
   7. test_alerts_is_pure_function_no_try_except -- alerts.py e' puro (Phase 3)
   8. test_persistence_boundary_captures_io_errors -- save_frequency_alerts
      captura FileNotFoundError/PermissionError/OSError sem levantar (Phase 3)
   9. test_persistence_logs_pt_br -- mensagens de erro sao em PT-BR (Phase 3)
+  10-16. Fase 4 (jornada) -- pure functions, PT-BR, persistence boundary
+  17-21. Fase 5 (alerts generator + persistence) -- pure + boundary
+  22-26. Fase 6 (alerts justification + workflow + audit) -- 5 testes novos
+    - test_fase6_justification_pure_function_no_try_except
+    - test_fase6_workflow_pure_function_no_try_except
+    - test_fase6_audit_uses_logger_module
+    - test_fase6_audit_no_print_calls
+    - test_fase6_audit_boundary_captures_io_errors_pt_br
 
 Cobertura futura:
   - Phase 4: streamlit ``st.exception`` proibido em pages/* (test #2 real)
-  - Phase 6: psycopg exceptions em persistence.py
   - Phase 8: cutover v2 (catalog completo de excecoes)
 """
 from __future__ import annotations
@@ -845,4 +853,132 @@ def test_alerts_persistence_captures_io_errors_pt_br(
     ]
     assert any("alerts" in m.lower() for m in error_msgs), (
         f"esperava msg PT-BR mencionando 'alerts' (got: {error_msgs!r})"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Fase 6 (MVP Jornada Clinica): pure vs boundary
+# ---------------------------------------------------------------------------
+
+
+def test_fase6_justification_pure_function_no_try_except() -> None:
+    """AST scan: ``src/alerts/justification.py`` e' puro (sem try/except).
+
+    Validators (validate_justification, validate_reopen_reason) sao
+    funcoes puras -- levantam TypeError/ValueError para o caller
+    decidir. N7 E5: nenhuma captura silenciosa.
+    """
+    justification_file = (
+        Path(__file__).resolve().parents[1]
+        / "src" / "alerts" / "justification.py"
+    )
+    tree = ast.parse(justification_file.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Try, ast.TryStar, ast.AsyncFor)):
+            raise AssertionError(
+                f"justification.py e' pura (N7 E5); achou {type(node).__name__} "
+                f"no lineno {node.lineno}"
+            )
+
+
+def test_fase6_workflow_pure_function_no_try_except() -> None:
+    """AST scan: ``src/alerts/workflow.py`` e' puro (sem try/except).
+
+    State machine (next_status) e' deterministica -- levantam
+    TypeError/ValueError para o caller decidir. N7 E5.
+    """
+    workflow_file = (
+        Path(__file__).resolve().parents[1]
+        / "src" / "alerts" / "workflow.py"
+    )
+    tree = ast.parse(workflow_file.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Try, ast.TryStar, ast.AsyncFor)):
+            raise AssertionError(
+                f"workflow.py e' pura (N7 E5); achou {type(node).__name__} "
+                f"no lineno {node.lineno}"
+            )
+
+
+def test_fase6_audit_uses_logger_module() -> None:
+    """``src/alerts/audit.py`` usa ``logging.getLogger`` (N7 E6 boundary)."""
+    audit_file = (
+        Path(__file__).resolve().parents[1]
+        / "src" / "alerts" / "audit.py"
+    )
+    src = audit_file.read_text(encoding="utf-8")
+    assert "import logging" in src, (
+        "audit.py (boundary N7 E6) deve importar logging"
+    )
+    assert "logging.getLogger" in src, (
+        "audit.py deve usar logging.getLogger(__name__)"
+    )
+
+
+def test_fase6_audit_no_print_calls() -> None:
+    """AST scan: ``src/alerts/audit.py`` NAO tem ``print(`` (N7 E3).
+
+    Boundary deve logar via ``logger.error`` -- nunca ``print(``.
+    """
+    audit_file = (
+        Path(__file__).resolve().parents[1]
+        / "src" / "alerts" / "audit.py"
+    )
+    tree = ast.parse(audit_file.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "print":
+            raise AssertionError(
+                f"audit.py (N7 E3): 'print(' no lineno {node.lineno}"
+            )
+        elif isinstance(func, ast.Attribute) and func.attr == "print":
+            raise AssertionError(
+                f"audit.py (N7 E3): '.print(' no lineno {node.lineno}"
+            )
+
+
+def test_fase6_audit_boundary_captures_io_errors_pt_br(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``append_audit_entry`` NAO levanta quando data_layer falha (N7 E6).
+
+    Cenario: payload valido + append_row sempre levanta
+    FileNotFoundError. Boundary deve capturar, logar em PT-BR e
+    retornar 0.
+    """
+    import src.data_layer as data_layer
+    from src.alerts import audit
+
+    def _next_id_stub(prefix: str) -> str:
+        return f"{prefix}_001"
+
+    def _boom(*args, **kwargs):
+        raise FileNotFoundError("arquivo sumiu")
+
+    monkeypatch.setattr(data_layer, "next_id", _next_id_stub, raising=False)
+    monkeypatch.setattr(data_layer, "append_row", _boom, raising=False)
+
+    with caplog.at_level(logging.ERROR, logger="src.alerts.audit"):
+        result = audit.append_audit_entry(
+            alert_id="jorn_x",
+            action="justified",
+            actor="dra.ana",
+            payload={"text": "viagem 2026-08-01"},
+        )
+
+    assert result == 0, (
+        f"append_audit_entry deve retornar 0 quando append_row falha "
+        f"(got: {result!r})"
+    )
+    error_msgs = [
+        r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
+    ]
+    assert any(
+        "audit" in m.lower() or "alerta" in m.lower()
+        for m in error_msgs
+    ), (
+        f"esperava msg PT-BR mencionando 'audit' ou 'alerta' "
+        f"(got: {error_msgs!r})"
     )

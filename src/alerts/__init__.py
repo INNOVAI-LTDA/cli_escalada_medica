@@ -62,10 +62,25 @@ from src.alerts.severity import (
 from src.alerts.types import AlertRecord, OwnerRole, Severity
 
 if TYPE_CHECKING:
-    # PEP 562 -- resolvido via __getattr__ em runtime. Commit 2 adiciona
-    # :mod:`src.alerts.generator` e :mod:`src.alerts.persistence`.
+    # PEP 562 -- resolvido via __getattr__ em runtime. Commit 2 (Fase 5)
+    # adiciona :mod:`src.alerts.generator` e :mod:`src.alerts.persistence`.
+    # Commit 2 (Fase 6) adiciona :mod:`src.alerts.{justification,workflow,audit}`.
+    from src.alerts.audit import append_audit_entry, read_audit_history
     from src.alerts.generator import generate_alerts_from_jornada
+    from src.alerts.justification import (
+        MIN_JUSTIFICATION_CHARS,
+        MIN_REOPEN_CHARS,
+        REQUIRED_JUSTIFICATION_TAGS,
+        validate_justification,
+        validate_reopen_reason,
+    )
     from src.alerts.persistence import sync_alerts
+    from src.alerts.workflow import (
+        ACTIONS_THAT_CLEAR_JUSTIFICATION,
+        ALLOWED_ACTIONS,
+        ALLOWED_STATUSES,
+        next_status,
+    )
 
 __version__ = "0.1.0"
 
@@ -85,11 +100,26 @@ _LAZY_ATTRS: dict[str, str] = {
     "sync_alerts": "src.alerts.persistence",
     "generator": "src.alerts.generator",
     "persistence": "src.alerts.persistence",
+    # Fase 6 Commit 2: justification, workflow, audit.
+    "validate_justification": "src.alerts.justification",
+    "validate_reopen_reason": "src.alerts.justification",
+    "MIN_JUSTIFICATION_CHARS": "src.alerts.justification",
+    "MIN_REOPEN_CHARS": "src.alerts.justification",
+    "REQUIRED_JUSTIFICATION_TAGS": "src.alerts.justification",
+    "next_status": "src.alerts.workflow",
+    "ALLOWED_STATUSES": "src.alerts.workflow",
+    "ALLOWED_ACTIONS": "src.alerts.workflow",
+    "ACTIONS_THAT_CLEAR_JUSTIFICATION": "src.alerts.workflow",
+    "append_audit_entry": "src.alerts.audit",
+    "read_audit_history": "src.alerts.audit",
+    "justification": "src.alerts.justification",
+    "workflow": "src.alerts.workflow",
+    "audit": "src.alerts.audit",
 }
 
 
 def __getattr__(name: str) -> Any:  # noqa: D401, ANN202, ANN401 -- PEP 562 protocol
-    """Resolve atributos lazy (generator/persistence) -- adicionados no Commit 2."""
+    """Resolve atributos lazy. Adicionados em Commit 2 (Fase 5) e Commit 2 (Fase 6)."""
     module_path = _LAZY_ATTRS.get(name)
     if module_path is None:
         raise AttributeError(f"module 'src.alerts' has no attribute {name!r}")
@@ -113,13 +143,30 @@ __all__ = [
     "CATEGORY_STATUS_PENDENTE",
     "classify",
     "severity_to_priority",
-    # Pure function (Commit 2 -- lazy via PEP 562)
+    # Pure function (Commit 2 Fase 5 -- lazy via PEP 562)
     "generate_alerts_from_jornada",
-    # Boundary (Commit 2 -- lazy via PEP 562)
+    # Boundary (Commit 2 Fase 5 -- lazy via PEP 562)
     "sync_alerts",
+    # Pure validators (Commit 2 Fase 6 -- lazy via PEP 562)
+    "validate_justification",
+    "validate_reopen_reason",
+    "MIN_JUSTIFICATION_CHARS",
+    "MIN_REOPEN_CHARS",
+    "REQUIRED_JUSTIFICATION_TAGS",
+    # Pure state machine (Commit 2 Fase 6 -- lazy via PEP 562)
+    "next_status",
+    "ALLOWED_STATUSES",
+    "ALLOWED_ACTIONS",
+    "ACTIONS_THAT_CLEAR_JUSTIFICATION",
+    # Boundary (Commit 2 Fase 6 -- lazy via PEP 562)
+    "append_audit_entry",
+    "read_audit_history",
     # Submodules
+    "audit",
     "generator",
+    "justification",
     "persistence",
     "severity",
     "types",
+    "workflow",
 ]

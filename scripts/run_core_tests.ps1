@@ -136,8 +136,12 @@ if (-not $Phase) {
         "*test_alerts_severity*"   { "Fase 5 - Alert generator (severity classifier)" }
         "*test_alerts_generator*"  { "Fase 5 - Alert generator (pure function)" }
         "*test_alerts_persistence*" { "Fase 5 - Alert generator (boundary)" }
+        "*test_alerts_justification*" { "Fase 6 - UI alertas (justification validator)" }
+        "*test_alerts_workflow*"   { "Fase 6 - UI alertas (workflow state machine)" }
+        "*test_alerts_audit*"      { "Fase 6 - UI alertas (audit boundary)" }
+        "*test_alertas*"           { "Fase 6 - UI alertas (UI smoke)" }
         "*test_alerts*"            { "Fase 5 - Alert generator (MVP Jornada Clinica)" }
-        "tests/"                   { "Caminho B + MVP Jornada Clinica - suite completa (atual: Fase 5)" }
+        "tests/"                   { "Caminho B + MVP Jornada Clinica - suite completa (atual: Fase 6)" }
         default                    { "Fase ? (rotulo nao inferido de '$TestPattern')" }
     }
 }

@@ -66,6 +66,10 @@ _DATE_COLUMNS = {
     ("alerts", "last_checked_at"),
     ("alerts", "justification_at"),
     ("alerts", "expected_date"),
+    # --- MVP Jornada Clínica (Fase 6: alert audit log) ---
+    # ``timestamp`` e' setado pelo boundary :mod:`src.alerts.audit` em
+    # cada append_audit_entry (ISO 8601 com segundos).
+    ("alert_audit_log", "timestamp"),
     # --- MVP Jornada Clínica (Fase 2.5) ---
     # expected_appointments: 5 TIMESTAMP columns —
     # ``expected_date`` + ``actual_date`` (NULL initial, XLSX popula) +

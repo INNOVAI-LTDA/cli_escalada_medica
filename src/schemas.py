@@ -212,6 +212,26 @@ EXPECTED_SCHEMAS: dict[str, list[str]] = {
         "last_seen_at",
         "status",
     ],
+    # --- MVP Jornada Clinica (Fase 6: alert audit log) ---
+    # Append-only audit trail das transicoes de status dos alertas MVP
+    # (open -> justified -> closed, com closed -> reopened -> open).
+    # PK = audit_id (sintetico ``audit_new_NNN`` via next_id).
+    # alert_id e' FK logica (sem constraint) -- referencia ``alerts.alert_id``
+    # (MVP ``jorn_*`` ou Caminho B ``freq_*``, mas o boundary
+    # :mod:`src.alerts.audit` so' escreve para MVP).
+    # action ∈ {created, justified, closed, reopened} -- enum livre em
+    # app code (N7 -- sem CHECK no DDL).
+    # payload e' JSON com snapshot da row alerts no momento da acao
+    # (D5 do plano) -- serializado com ensure_ascii=False para preservar
+    # acentos PT-BR.
+    "alert_audit_log": [
+        "audit_id",
+        "alert_id",
+        "action",
+        "actor",
+        "timestamp",
+        "payload",
+    ],
 }
 
 

@@ -176,8 +176,10 @@ def sync_alerts(today: date | None = None) -> int:
             continue
 
         # Insert novo.
+        inserted_row: dict | None = None
         try:
-            append_row("alerts", _alert_to_row(alert, now_iso))
+            inserted_row = _alert_to_row(alert, now_iso)
+            append_row("alerts", inserted_row)
             inserts += 1
         except FileNotFoundError as exc:
             logger.error(
@@ -208,6 +210,43 @@ def sync_alerts(today: date | None = None) -> int:
                 alert.alert_id, exc,
             )
             failed += 1
+
+        # Fase 6 (D9): boundary escreve audit 'created' quando insere
+        # alerta novo. Lazy import para nao criar dependencia circular
+        # com :mod:`src.alerts.audit`. Falha de audit NAO quebra o
+        # insert (N7 E6 -- cada boundary e' independente).
+        if inserted_row is not None:
+            try:
+                from src.alerts.audit import append_audit_entry
+            except ImportError as exc:
+                logger.warning(
+                    "Nao foi possivel importar src.alerts.audit "
+                    "(Fase 6 nao instalada?): %s. Alerta persistido "
+                    "sem audit 'created'.",
+                    exc,
+                )
+            else:
+                append_audit_entry(
+                    alert_id=alert.alert_id,
+                    action="created",
+                    actor="sync_alerts",
+                    payload={
+                        "category": alert.category,
+                        "severity": alert.severity,
+                        "owner_role": alert.owner_role,
+                        "expected_date": (
+                            alert.expected_date.isoformat()
+                            if alert.expected_date is not None
+                            else None
+                        ),
+                        "patient_id": alert.patient_id,
+                        "plan_id": alert.plan_id,
+                        "plan_item_id": alert.plan_item_id,
+                        "description": alert.description,
+                    },
+                )
+                # ``append_audit_entry`` ja' loga e retorna 0 em caso
+                # de falha -- aqui NAO precisa de try/except adicional.
 
     total_ops = inserts + updates
     if len(new_alerts) <= _DEBUG_LOG_THRESHOLD:
