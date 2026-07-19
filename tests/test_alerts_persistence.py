@@ -176,7 +176,7 @@ def fake_data_layer(monkeypatch: pytest.MonkeyPatch):
 # ---------------------------------------------------------------------------
 
 
-def test_sync_alerts_com_tabelas_vazias_retorna_zero():
+def test_sync_alerts_com_tabelas_vazias_retorna_zero(monkeypatch: pytest.MonkeyPatch):
     """Sem expected_appointments, retorna 0 sem chamar append_row."""
     state = {
         "expected_appointments": _empty_expected_df(),
@@ -193,9 +193,13 @@ def test_sync_alerts_com_tabelas_vazias_retorna_zero():
     def _append(table, row):
         state_holder["calls"]["append_row"].append({"table": table, "row": row})
 
-    dl.load_table = _load
-    dl.append_row = _append
-    dl.update_row = lambda *a, **kw: None
+    # FIX: usar monkeypatch.setattr garante teardown automatico;
+    # atribuicao direta (`dl.X = Y`) vazava para testes subsequentes
+    # em test_core_alerts.py / test_excel_importer_persist.py,
+    # quebrando 9+ testes que dependiam do data layer real.
+    monkeypatch.setattr(dl, "load_table", _load)
+    monkeypatch.setattr(dl, "append_row", _append)
+    monkeypatch.setattr(dl, "update_row", lambda *a, **kw: None)
 
     assert persistence.sync_alerts(today=REFERENCE_DATE) == 0
     assert state_holder["calls"]["append_row"] == []

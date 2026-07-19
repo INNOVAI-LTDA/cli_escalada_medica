@@ -296,7 +296,12 @@ def test_apply_skips_already_matched() -> None:
         ),
     ]
     # Real que casaria com a row 1, mas ela ja' tem actual_date setado.
-    real = [_make_real(appointment_id="appt_dup", appointment_start=REFERENCE_DATE - timedelta(days=7))]
+    real = [
+        _make_real(
+            appointment_id="appt_dup",
+            appointment_start=REFERENCE_DATE - timedelta(days=7),
+        )
+    ]
     updates = apply_last_actual_date(expected, real, REFERENCE_DATE + timedelta(days=1))
     # Apenas a row 2 (planned) e' processada. Como ela nao tem match
     # no pool de real, e ainda nao passou da graca (hoje == expected_date
