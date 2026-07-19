@@ -1,1 +1,1 @@
-appointment_item_id,appointment_id,patient_id,budget_code,raw_item,category,status,appointment_start,professional
+appointment_item_id,appointment_id,patient_id,budget_code,raw_item,plan_item_id,category,status,appointment_start,professional

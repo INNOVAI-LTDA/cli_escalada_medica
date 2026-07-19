@@ -68,6 +68,20 @@ NEW_ID_PREFIX: dict[str, str] = {
     # closed/reopened). Mesmo padrao das outras tabelas MVP: prefixo
     # novo, unico entre todas as PK columns.
     "alert_audit_log": "audit_new",
+    # ``appointments`` PK = appointment_id, sintético ``appt_new_NNN``.
+    # O seed CSV usa um composto legivel (``appt_001_1``) que nao colide
+    # com ``appt_new_NNN`` (next_id escaneia todos os ids existentes).
+    # Callers: ``csv_importer/agendamentos.py:381`` (csv importer) e
+    # ``excel_importer/persist.py:292`` (excel wizard Fase 7). Sem
+    # este prefixo, ``next_id('appointments')`` levanta ``KeyError``
+    # e os imports silenciosamente contam ``appointments_skipped_no_code``.
+    "appointments": "appt_new",
+    # ``appointment_items`` PK = appointment_item_id, ``aitem_new_NNN``.
+    # Mesmo motivo que ``appointments``: callers em
+    # ``csv_importer/agendamentos.py:382`` e ``excel_importer/persist.py:326``
+    # dependem deste prefixo. Sem ele, a Fase 6 (matcher 1-N) e a Fase 7
+    # (wizard Excel) quebram silenciosamente.
+    "appointment_items": "aitem_new",
 }
 
 # Column-level type metadata used by ``load_all`` to round-trip through

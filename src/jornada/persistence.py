@@ -41,10 +41,15 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from src.jornada.expected_dates import (
+    apply_actual_date_by_item,
     apply_last_actual_date,
     compute_next_expected_date,
 )
-from src.jornada.types import ExpectedAppointment, RealAppointment
+from src.jornada.types import (
+    ExpectedAppointment,
+    RealAppointment,
+    RealAppointmentItem,
+)
 
 if TYPE_CHECKING:
     from src.jornada.expected_dates import PeriodicityMap
@@ -112,16 +117,38 @@ def sync_last_actual_dates(today: date | None = None) -> int:
         today = date.today()
 
     expected_df = load_table("expected_appointments")
-    appointments_df = load_table("appointments")
 
     if expected_df.empty:
         logger.info("sync_last_actual_dates: tabela expected_appointments vazia")
         return 0
 
     expected = _df_to_expected(expected_df)
-    real = _df_to_real(appointments_df)
 
-    updates = apply_last_actual_date(expected, real, today)
+    # Fase 6: fallback chain entre o matcher 1-real-N-expected (novo)
+    # e o matcher legado (1-real-1-expected). A regra:
+    #   1. Tenta ler ``appointment_items``. Se houver ao menos 1 row
+    #      com ``plan_item_id`` preenchido, usa o matcher novo.
+    #   2. Caso contrario (tabela vazia, ou plan_item_id todo NULL,
+    #      ou tabela inexistente em versoes antigas), faz fallback
+    #      para o matcher legado lendo ``appointments``.
+    real_items_df = _try_load_appointment_items()
+    if _appointment_items_matchable(real_items_df):
+        real_items = _df_to_real_items(real_items_df)
+        logger.info(
+            "sync_last_actual_dates: usando matcher 1-N (appointment_items, "
+            "%d items com plan_item_id)",
+            len(real_items),
+        )
+        updates = apply_actual_date_by_item(expected, real_items, today)
+    else:
+        appointments_df = load_table("appointments")
+        real = _df_to_real(appointments_df)
+        logger.info(
+            "sync_last_actual_dates: usando matcher legado (appointments, "
+            "%d sessoes; plan_item_id indisponivel)",
+            len(real),
+        )
+        updates = apply_last_actual_date(expected, real, today)
 
     if not updates:
         logger.info("sync_last_actual_dates: nenhum match encontrado")
@@ -386,6 +413,103 @@ def _df_to_real(df: pd.DataFrame) -> list[RealAppointment]:
         out.append(RealAppointment(
             appointment_id=str(row.get("appointment_id", "")),
             patient_id=str(row.get("patient_id", "")),
+            appointment_start=_ts_to_datetime(start),
+            status=str(row.get("status") or ""),
+        ))
+    return out
+
+
+def _try_load_appointment_items() -> pd.DataFrame:
+    """Carrega ``appointment_items`` com fallback tolerante a tabela ausente.
+
+    Em versoes anteriores do schema a tabela nao existia; em versoes
+    atuais ela pode existir mas estar vazia (header-only). Retornamos
+    um DataFrame vazio nesses casos para que o caller escolha o
+    caminho do matcher legado sem levantar excecao.
+
+    Note:
+        N7 E6: logamos a situacao mas NAO levantamos -- o caller
+        decide o matcher via ``_appointment_items_matchable``.
+    """
+    from src.data_layer import load_table
+
+    try:
+        return load_table("appointment_items")
+    except FileNotFoundError as exc:
+        logger.info(
+            "appointment_items nao existe no schema ativo "
+            "(sem plan_item_id disponivel): %s. Usando matcher legado.",
+            exc,
+        )
+        return pd.DataFrame()
+    except (ValueError, KeyError) as exc:
+        logger.warning(
+            "appointment_items presente mas com schema invalido (%s). "
+            "Usando matcher legado.",
+            exc,
+        )
+        return pd.DataFrame()
+
+
+def _appointment_items_matchable(df: pd.DataFrame) -> bool:
+    """Decide se o matcher 1-N pode ser usado com este DataFrame.
+
+    Criterio: ao menos 1 row com ``plan_item_id`` preenchido (NAO
+    nulo e NAO string vazia). Sem isso, o matcher 1-N nao tem como
+    agrupar por item e o matcher legado e' a unica opcao viavel.
+
+    Args:
+        df: DataFrame retornado por :func:`_try_load_appointment_items`.
+
+    Returns:
+        ``True`` se o matcher novo pode rodar, ``False`` se o caller
+        deve fazer fallback para o matcher legado.
+    """
+    if df.empty:
+        return False
+    if "plan_item_id" not in df.columns:
+        # Schema ainda nao atualizado (Fase 4 -- pre-Fase 4.5). Fallback
+        # para o matcher legado; vai funcionar, so' perde a precisao 1-N.
+        return False
+    plan_item_ids = df["plan_item_id"]
+    # ``dropna`` + strip tolerante: vazio / None / NaN / string "" -> todos
+    # contam como "ausentes".
+    populated = plan_item_ids.dropna().astype(str).str.strip()
+    return bool((populated != "").any())
+
+
+def _df_to_real_items(df: pd.DataFrame) -> list[RealAppointmentItem]:
+    """Converte ``appointment_items`` DataFrame em ``list[RealAppointmentItem]``.
+
+    Apenas rows com ``plan_item_id`` preenchido sao incluidas (as
+    demais serao ignoradas pelo matcher de qualquer forma, mas
+    evitamos custo de construcao). Linhas com ``appointment_start``
+    ausente sao puladas (defensivo).
+    """
+    out: list[RealAppointmentItem] = []
+    if df.empty:
+        return out
+    for _, row in df.iterrows():
+        plan_item_id = row.get("plan_item_id")
+        # Filtra plan_item_id ausente: o matcher novo exige a chave
+        # ``(appointment_id, plan_item_id)`` populada.
+        if plan_item_id is None or (
+            isinstance(plan_item_id, float) and pd.isna(plan_item_id)
+        ):
+            continue
+        plan_item_id_str = str(plan_item_id).strip()
+        if not plan_item_id_str:
+            continue
+
+        start = row.get("appointment_start")
+        if start is None or (isinstance(start, float) and pd.isna(start)):
+            continue
+
+        out.append(RealAppointmentItem(
+            appointment_item_id=str(row.get("appointment_item_id", "")),
+            appointment_id=str(row.get("appointment_id", "")),
+            patient_id=str(row.get("patient_id", "")),
+            plan_item_id=plan_item_id_str,
             appointment_start=_ts_to_datetime(start),
             status=str(row.get("status") or ""),
         ))

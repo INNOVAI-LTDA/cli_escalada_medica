@@ -43,10 +43,11 @@ from src.jornada.expected_dates import (
     MISSED_STATUS,
     PLANNED_STATUS,
     ROLLED_STATUS,
+    apply_actual_date_by_item,
     apply_last_actual_date,
     compute_next_expected_date,
 )
-from src.jornada.types import ExpectedAppointment, RealAppointment
+from src.jornada.types import ExpectedAppointment, RealAppointment, RealAppointmentItem
 
 if TYPE_CHECKING:
     # Importado apenas por type checkers; em runtime e' resolvido via
@@ -95,6 +96,7 @@ __all__ = [
     # Types
     "ExpectedAppointment",
     "RealAppointment",
+    "RealAppointmentItem",
     # Constants
     "ATTENDED_REAL_STATUS",
     "MATCH_GRACE_DAYS",
@@ -102,6 +104,7 @@ __all__ = [
     "PLANNED_STATUS",
     "ROLLED_STATUS",
     # Pure functions
+    "apply_actual_date_by_item",
     "apply_last_actual_date",
     "compute_next_expected_date",
     # Boundary functions (lazy via PEP 562)

@@ -31,7 +31,11 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 from src.core.frequency import _to_date
-from src.jornada.types import ExpectedAppointment, RealAppointment
+from src.jornada.types import (
+    ExpectedAppointment,
+    RealAppointment,
+    RealAppointmentItem,
+)
 
 # ---------------------------------------------------------------------------
 # Constantes
@@ -212,6 +216,184 @@ def _find_match(
             # posterior tera delta ainda maior (ordenado ASC).
             # Mas precisamos checar tambem r_date < target - MATCH_GRACE_DAYS
             # (muito antes). Em ambos os casos, podemos retornar None.
+            break
+    return None
+
+
+# ---------------------------------------------------------------------------
+# apply_actual_date_by_item (Fase 6 -- matcher 1-real-N-expected)
+# ---------------------------------------------------------------------------
+
+
+def apply_actual_date_by_item(
+    expected: list[ExpectedAppointment],
+    real_items: list[RealAppointmentItem],
+    today: date,
+) -> list[ExpectedAppointment]:
+    """Casa items reais em ``expected`` (matcher 1-real-N-expected).
+
+    Substitui :func:`apply_last_actual_date` quando o workbook Excel
+    produz rows em ``appointment_items`` (uma row por servico prestado
+    por visita). A chave de consumo e' ``(appointment_id, plan_item_id)``
+    -- o mesmo ``appointment_id`` pode ser consumido N vezes, 1 por
+    ``plan_item_id`` distinto.
+
+    Diferenca vs :func:`apply_last_actual_date`:
+
+    ============ ============================================ ======================================
+    Aspecto       :func:`apply_last_actual_date` (legado)      :func:`apply_actual_date_by_item`
+    ============ ============================================ ======================================
+    Fonte         ``appointments``                            ``appointment_items``
+    Granularidade 1 row de visita -> 1 expected                1 row de item -> 1 expected
+    Chave consumo ``appointment_id``                          ``(appointment_id, plan_item_id)``
+    Visitas mistas 1 visita cobre 1 item por visita (resto    1 visita cobre N items (Tirzep+IM+EV)
+                  cai em ``atrasado``)
+    ============ ============================================ ======================================
+
+    Algoritmo (por grupo ``(patient_id, plan_item_id)``):
+      1. Ordena ``expected`` por ``session_index`` ASC.
+      2. Filtra ``real_items`` para ``status == ATTENDED_REAL_STATUS``
+         e ordena por ``appointment_start`` ASC.
+      3. Para cada row ``expected`` com ``actual_date is None``:
+         a. Procura o primeiro ``real_item`` com o mesmo ``plan_item_id``
+            NAO consumido dentro de ``+/- MATCH_GRACE_DAYS`` de
+            ``expected.expected_date``.
+         b. Match: substitui por nova instancia com
+            ``actual_date=real_date``, ``last_actual_date=real_date``,
+            ``status=ROLLED_STATUS``.
+         c. Sem match E ``expected_date + MATCH_GRACE_DAYS < today``:
+            substitui por nova instancia com ``status=MISSED_STATUS``.
+         d. Caso contrario: mantem a row original (NAO retorna -- so'
+            retorna as rows alteradas).
+      4. Rows ja' casadas (``actual_date is not None``) sao puladas
+         (idempotencia -- rodar 2x produz mesmo resultado).
+
+    Args:
+        expected: lista de ``ExpectedAppointment`` (read-model).
+        real_items: lista de ``RealAppointmentItem``. Apenas os com
+            ``status == ATTENDED_REAL_STATUS`` sao considerados.
+        today: data de referencia para a decisao "atrasado".
+
+    Returns:
+        Nova lista de ``ExpectedAppointment`` representando APENAS as
+        rows alteradas (match ou marcacao de atraso). Rows inalteradas
+        NAO aparecem no retorno -- o caller (boundary) faz o merge com
+        o estado existente via ``update_row`` por PK.
+
+    Raises:
+        TypeError: se ``today`` nao for ``datetime.date`` (N7 E5 -- pure).
+    """
+    if not isinstance(today, date):
+        raise TypeError(
+            f"today deve ser datetime.date (recebido: {type(today).__name__}; "
+            f"valor: {today!r}). Verifique o caller -- o uso de None ou "
+            f"string quebra o calculo de comparecimento silenciosamente."
+        )
+
+    # Filtra real_items por status antes de tudo -- evita processamento
+    # de rows que nao vao casar (Cancelado, Agendado futuro, Atrasado).
+    real_attended = sorted(
+        (r for r in real_items if r.status == ATTENDED_REAL_STATUS),
+        key=lambda r: _to_date(r.appointment_start),
+    )
+
+    # Indexa real_items por (patient_id, plan_item_id). O matcher
+    # apenas consome real_items com o mesmo plan_item_id do expected,
+    # entao o agrupamento evita varrer pool errado a cada expected.
+    # NOTA: o pool aqui NAO e' deduplicado por (appointment_id,
+    # plan_item_id) -- a deduplicacao acontece em runtime via
+    # ``consumed_items`` abaixo (veja observacao sobre chaves
+    # repetidas no mesmo ``appointment_id``).
+    real_by_pair: dict[tuple[str, str], list[RealAppointmentItem]] = defaultdict(list)
+    for r in real_attended:
+        real_by_pair[(r.patient_id, r.plan_item_id)].append(r)
+
+    # Agrupa expected por (patient_id, plan_item_id).
+    expected_groups: dict[tuple[str, str], list[ExpectedAppointment]] = defaultdict(list)
+    for e in expected:
+        expected_groups[(e.patient_id, e.plan_item_id)].append(e)
+
+    updates: list[ExpectedAppointment] = []
+    # Chave de consumo: (appointment_id, plan_item_id). Mesmo
+    # ``appointment_id`` pode aparecer varias vezes aqui, 1 por
+    # ``plan_item_id`` distinto -- e' o coracao do fix 1-real-N.
+    consumed_items: set[tuple[str, str]] = set()
+
+    for (patient_id, plan_item_id), group in expected_groups.items():
+        # Ordena por session_index ASC -- walk deterministico.
+        group_sorted = sorted(group, key=lambda e: e.session_index)
+        real_pool = list(real_by_pair.get((patient_id, plan_item_id), []))
+
+        for e in group_sorted:
+            # Idempotencia: row ja' casada -> skip.
+            if e.actual_date is not None:
+                continue
+
+            # Procura match no pool de real_items (primeiro nao-consumido
+            # dentro de MATCH_GRACE_DAYS de expected.expected_date).
+            match = _find_match_item(e, real_pool, consumed_items)
+
+            if match is not None:
+                consumed_items.add((match.appointment_id, match.plan_item_id))
+                real_date = _to_date(match.appointment_start)
+                updates.append(
+                    replace(
+                        e,
+                        actual_date=real_date,
+                        last_actual_date=real_date,
+                        status=ROLLED_STATUS,
+                    )
+                )
+            elif (e.expected_date + timedelta(days=MATCH_GRACE_DAYS)) < today:
+                # Sem match E passamos da graca -> marca como atrasado.
+                updates.append(replace(e, status=MISSED_STATUS))
+            # else: row ainda no prazo; caller NAO precisa fazer update.
+
+    return updates
+
+
+def _find_match_item(
+    expected_row: ExpectedAppointment,
+    real_pool: list[RealAppointmentItem],
+    consumed: set[tuple[str, str]],
+) -> RealAppointmentItem | None:
+    """Encontra o primeiro ``real_item`` nao-consumido dentro da graca.
+
+    Variante do :func:`_find_match` para o matcher 1-real-N: a chave
+    de consumo e' ``(appointment_id, plan_item_id)`` (NAO apenas
+    ``appointment_id``). Isso permite que a mesma visita real case com
+    N expecteds diferentes, 1 por ``plan_item_id``.
+
+    Args:
+        expected_row: row esperada sendo casada.
+        real_pool: pool de ``RealAppointmentItem`` ja' filtrado para o
+            mesmo ``(patient_id, plan_item_id)`` e ordenado por
+            ``appointment_start`` ASC.
+        consumed: set de tuplas ``(appointment_id, plan_item_id)`` ja'
+            consumidas neste walk.
+
+    Returns:
+        O ``RealAppointmentItem`` casado, ou ``None`` se nenhum match.
+    """
+    target = expected_row.expected_date
+    target_pair = (expected_row.patient_id, expected_row.plan_item_id)
+    for r in real_pool:
+        # Defesa: o caller deveria ter filtrado o pool por
+        # ``(patient_id, plan_item_id)``; pulamos qualquer item que
+        # pertenca a outro par para garantir (ex.: dados antigos do
+        # csv_importer onde plan_item_id e' NULL).
+        if (r.patient_id, r.plan_item_id) != target_pair:
+            continue
+        if (r.appointment_id, r.plan_item_id) in consumed:
+            continue
+        r_date = _to_date(r.appointment_start)
+        delta_days = abs((r_date - target).days)
+        if delta_days <= MATCH_GRACE_DAYS:
+            return r
+        # Mesmo early-exit do _find_match: como real_pool esta'
+        # ordenado ASC, quando r_date - target passa de MATCH_GRACE_DAYS
+        # no lado "depois", nenhum match futuro eh' possivel.
+        if r_date > target and delta_days > MATCH_GRACE_DAYS:
             break
     return None
 

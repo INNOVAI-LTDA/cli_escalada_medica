@@ -89,6 +89,7 @@ EXPECTED_SCHEMAS: dict[str, list[str]] = {
         "patient_id",
         "budget_code",
         "raw_item",
+        "plan_item_id",
         "category",
         "status",
         "appointment_start",

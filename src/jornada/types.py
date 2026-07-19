@@ -64,7 +64,16 @@ class ExpectedAppointment:
 
 @dataclass(frozen=True)
 class RealAppointment:
-    """Subset minimo de ``appointments`` usado pelo matcher.
+    """Subset minimo de ``appointments`` usado pelo matcher LEGADO.
+
+    .. deprecated::
+        Mantido para compatibilidade com os 16 testes legados em
+        ``tests/test_core_jornada.py``. A Fase 6 (MVP Jornada Clinica)
+        introduziu :class:`RealAppointmentItem` que casa 1-real-N-expected.
+        A boundary (:func:`src.jornada.persistence.sync_last_actual_dates`)
+        faz fallback para este matcher apenas quando
+        ``appointment_items.plan_item_id`` esta' todo vazio (workbook
+        importado por uma via antiga, ex.: ``csv_importer``).
 
     Nao e' o row inteiro -- apenas os campos necessarios para o
     casamento por (patient_id, data). Quando o Fase 3 (excel_importer)
@@ -88,7 +97,44 @@ class RealAppointment:
     status: str
 
 
+@dataclass(frozen=True)
+class RealAppointmentItem:
+    """Subset minimo de ``appointment_items`` usado pelo matcher 1-N (Fase 6).
+
+    Uma row por servico efetivamente prestado numa visita. Quando 1
+    visita real cobre N itens do plano (ex.: "Tirzep + IM + EV" em uma
+    unica planilha Excel), o excel_importer produz N rows em
+    ``appointment_items`` com o mesmo ``appointment_id`` mas
+    ``plan_item_id`` diferentes. O matcher
+    :func:`src.jornada.expected_dates.apply_actual_date_by_item`
+    consome essas rows via chave ``(appointment_id, plan_item_id)``.
+
+    Attributes:
+      appointment_item_id: PK da tabela ``appointment_items``.
+      appointment_id: FK para ``appointments`` (mesma para N itens da
+        mesma visita).
+      patient_id: FK para ``patients`` (denormalizado para evitar
+        join na boundary).
+      plan_item_id: FK para ``treatment_plan_items``. **Chave de
+        match**: 2 expecteds do mesmo ``(patient_id, plan_item_id, data)``
+        competem pelo mesmo real_item.
+      appointment_start: Inicio da sessao real (``datetime`` ou
+        ``date``; coerido na boundary).
+      status: Apenas ``"Atendido"`` casa. Cancelado, Agendado futuro
+        etc. sao filtrados antes do matcher (aproveita o indice
+        ``appointment_items.status`` quando Postgres estiver ligado).
+    """
+
+    appointment_item_id: str
+    appointment_id: str
+    patient_id: str
+    plan_item_id: str
+    appointment_start: datetime | date
+    status: str
+
+
 __all__ = [
     "ExpectedAppointment",
     "RealAppointment",
+    "RealAppointmentItem",
 ]
